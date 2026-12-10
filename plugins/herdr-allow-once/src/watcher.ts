@@ -57,6 +57,25 @@ function main(): void {
     writeRuntime(rt);
   };
 
+  // Stamp a per-workspace sidebar badge each poll (ttl > poll, so it vanishes
+  // within a few seconds if the watcher dies — absence means "not running").
+  // No pane/process spawn: pushed over the socket the watcher already holds.
+  const updateIndicator = (workspaceIds: Array<string | undefined>) => {
+    if (!config.showIndicator) return;
+    const on = isEnabled();
+    const value = on ? `● on${rt.answered ? ` ✓${rt.answered}` : ""}` : "○ off";
+    const seen = new Set<string>();
+    for (const ws of workspaceIds) {
+      if (!ws || seen.has(ws)) continue;
+      seen.add(ws);
+      void api
+        .workspaceReportMetadata(socketPath, ws, { [config.indicatorToken]: value }, POLL_MS * 5)
+        .catch(() => {
+          /* indicator is best-effort */
+        });
+    }
+  };
+
   const handlePane = async (pane: string) => {
     if (inFlight.has(pane)) return;
     inFlight.add(pane);
@@ -135,6 +154,7 @@ function main(): void {
       for (const pane of [...lastHandled.keys()]) {
         if (!present.has(pane)) lastHandled.delete(pane);
       }
+      updateIndicator(ordered.map((p) => p.workspace_id));
     } catch (e) {
       if (serverUp) {
         serverUp = false;

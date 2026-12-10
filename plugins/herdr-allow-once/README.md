@@ -83,7 +83,9 @@ Lives in `herdr plugin config-dir dev-vinicius-andrade.herdr-allow-once` as
   "approveUnparseable": false,
   "socketPath": null,
   "dryRun": false,
-  "logFile": null
+  "logFile": null,
+  "showIndicator": true,          // per-workspace sidebar badge ($allow_once)
+  "indicatorToken": "allow_once"  // token name to reference in sidebar rows
 }
 ```
 
@@ -122,7 +124,36 @@ command = "dev-vinicius-andrade.herdr-allow-once.toggle"
 description = "allow-once on/off"
 ```
 
+## Is it active? (sidebar badge)
+
+The watcher stamps a per-workspace badge you can see in the **Spaces** sidebar
+without opening anything — so you know it's live before you start Claude. It's
+pushed over the socket (no pane/process spawn), so it works even where the panel
+below can't launch.
+
+Add the `$allow_once` token to your spaces rows in `config.toml`:
+
+```toml
+[ui.sidebar.spaces]
+rows = [["state_icon", "workspace", { token = "$allow_once", fg = "#a6e3a1" }], ["branch", "git_status"]]
+```
+
+Then `herdr server reload-config`. Each workspace shows:
+
+- `● on` — active (adds `✓N` once it has answered N prompts)
+- `○ off` — paused (`disable`/`toggle`)
+- **nothing** — the watcher isn't running (badge self-clears ~3s after it stops)
+
+Token name and on/off are configurable (`indicatorToken`, `showIndicator`; env
+`HERDR_ALLOW_ONCE_NO_INDICATOR=1`).
+
 ## Live status panel
+
+> **Note:** the panel is a pane herdr spawns with `node`. If node is on a
+> per-shell/unstable PATH (e.g. **fnm**'s `fnm_multishells`) or herdr runs
+> elevated, the server can't find `node` and the pane won't open
+> (`CreateProcessW … cannot find the file`). The sidebar badge above has no such
+> dependency — prefer it there.
 
 A dockable pane shows state at a glance — **green border = ON, red = OFF**,
 watcher health, answered count, and recent decisions (refreshes every second):

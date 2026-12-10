@@ -116,4 +116,17 @@ export const api = {
     }),
   sendKeys: (sock: string, pane_id: string, keys: string[]) =>
     requestOnce(sock, "pane.send_keys", { pane_id, keys }),
+  /** Set display-only sidebar tokens on a workspace (referenced as `$name` in rows). */
+  workspaceReportMetadata: (
+    sock: string,
+    workspace_id: string,
+    tokens: Record<string, string | null>,
+    ttl_ms: number,
+  ) =>
+    requestOnce(sock, "workspace.report_metadata", {
+      workspace_id,
+      source: "herdr-allow-once",
+      tokens,
+      ttl_ms,
+    }),
 };

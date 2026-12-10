@@ -31,6 +31,11 @@ export interface HerdrConfig {
   dryRun: boolean;
   /** Append JSONL decisions here (also honours $HERDR_PLUGIN_STATE_DIR/herdr-allow-once.log). */
   logFile: string | null;
+
+  /** Stamp a per-workspace sidebar badge so you can see at a glance it's active. */
+  showIndicator: boolean;
+  /** Workspace metadata token name; reference it as `$<name>` in sidebar.spaces rows. */
+  indicatorToken: string;
 }
 
 export const DEFAULT_CONFIG: HerdrConfig = {
@@ -46,6 +51,8 @@ export const DEFAULT_CONFIG: HerdrConfig = {
   socketPath: null,
   dryRun: false,
   logFile: null,
+  showIndicator: true,
+  indicatorToken: "allow_once",
 };
 
 export interface LoadedConfig {
@@ -81,6 +88,7 @@ export function loadConfig(explicitPath?: string | null): LoadedConfig {
   // Env overrides (handy for quick toggles without editing the file).
   if (process.env.HERDR_ALLOW_ONCE_DRYRUN === "1") config.dryRun = true;
   if (process.env.HERDR_ALLOW_ONCE_DISABLE === "1") config.autoApprove = false;
+  if (process.env.HERDR_ALLOW_ONCE_NO_INDICATOR === "1") config.showIndicator = false;
   const envDefault = process.env.HERDR_ALLOW_ONCE_DEFAULT;
   if (envDefault === "allow" || envDefault === "ask" || envDefault === "deny") {
     config.defaultDecision = envDefault;
