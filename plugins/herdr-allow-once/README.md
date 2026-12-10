@@ -53,6 +53,44 @@ herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.start    # idem
 herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.restart  # after a rebuild
 ```
 
+### Windows + fnm / nvm (unstable node PATH)
+
+herdr's **server** spawns the `[[startup]]` hook and any plugin **pane** with
+`node` resolved from the *server's* environment. Per-shell version managers put
+node on a PATH that only exists inside an activated shell — **fnm** uses
+`%LOCALAPPDATA%\fnm_multishells\<pid>_<ts>\node.exe` — so the server can't find
+`node`. Symptoms: auto-start never runs (badge absent after a restart) and
+`herdr plugin pane open … panel` fails with
+`CreateProcessW … cannot find the file`. (Actions still work — they inherit your
+shell's PATH.)
+
+Pick one:
+
+- **Simplest:** just run `…start` from a shell where `node` works (fnm-activated),
+  after each herdr restart. The sidebar badge then shows `● on`.
+
+- **Auto-start + panel: put a stable node on the server's PATH.** fnm keeps a
+  stable, version-independent node under its `aliases\default` (it repoints when
+  you `fnm default <ver>`). Find and verify it:
+
+  ```powershell
+  fnm env --json                      # note "FNM_DIR"
+  $nodeDir = "$env:LOCALAPPDATA\fnm\aliases\default"   # = <FNM_DIR>\aliases\default
+  Test-Path "$nodeDir\node.exe"; & "$nodeDir\node.exe" --version   # confirm
+  ```
+
+  Add that dir to the **system** PATH so even an elevated herdr server sees it
+  (admin PowerShell; reversible — it only appends one dir):
+
+  ```powershell
+  [Environment]::SetEnvironmentVariable('Path',
+    [Environment]::GetEnvironmentVariable('Path','Machine') + ";$nodeDir", 'Machine')
+  ```
+
+  Restart the herdr server. `[[startup]]` and the panel pane now work.
+  (nvm-for-Windows installs to a fixed `C:\nvm4w\nodejs` that's usually already
+  on PATH, so it's typically unaffected.)
+
 ### Local development
 
 ```bash
