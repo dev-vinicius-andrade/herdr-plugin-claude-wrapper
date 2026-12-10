@@ -1,5 +1,7 @@
 # herdr
 
+[![CI](https://github.com/dev-vinicius-andrade/herdr-plugin-claude-wrapper/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-vinicius-andrade/herdr-plugin-claude-wrapper/actions/workflows/ci.yml)
+
 Herd Claude Code terminals. When you run Claude Code in **accept-edits** mode it
 still stops to ask permission for commands, MCP calls and anything outside the
 edit allowlist. `herdr` auto-answers those prompts with **"allow once"** (option
