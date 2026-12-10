@@ -19,8 +19,24 @@ export function resolveSocketPath(override?: string | null): string {
   if (override) return override;
   if (process.env.HERDR_SOCKET_PATH) return process.env.HERDR_SOCKET_PATH;
   const name = process.env.HERDR_SESSION;
+  if (process.platform === "win32") {
+    const base = join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "herdr");
+    return name ? join(base, "sessions", name, "herdr.sock") : join(base, "herdr.sock");
+  }
   const base = join(homedir(), ".config", "herdr");
   return name ? join(base, "sessions", name, "herdr.sock") : join(base, "herdr.sock");
+}
+
+/**
+ * Node's net can't connect to herdr's `.sock` file directly on Windows — herdr
+ * (Rust `interprocess`) exposes the local socket as a named pipe whose name is
+ * the full socket path: `\\.\pipe\<path>`. Map it here. On Unix the AF_UNIX path
+ * is used as-is.
+ */
+export function socketEndpoint(socketPath: string): string {
+  if (process.platform !== "win32") return socketPath;
+  if (/^\\\\[.?]\\pipe\\/i.test(socketPath)) return socketPath; // already a pipe
+  return "\\\\.\\pipe\\" + socketPath;
 }
 
 let seq = 0;
@@ -34,7 +50,7 @@ export function requestOnce<T = Record<string, unknown>>(
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const id = `req_${++seq}`;
-    const sock = net.createConnection(socketPath);
+    const sock = net.createConnection(socketEndpoint(socketPath));
     sock.setEncoding("utf8");
     let buf = "";
     let done = false;
