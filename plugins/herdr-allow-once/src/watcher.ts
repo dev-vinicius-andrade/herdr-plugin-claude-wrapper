@@ -45,7 +45,10 @@ function main(): void {
       const rd = await api.paneRead(socketPath, pane);
       const text = rd.read?.text ?? "";
       const prompt = new PromptDetector().feed(text);
-      if (!prompt) return;
+      if (!prompt) {
+        lastHandled.delete(pane); // no prompt now -> a later one can be answered
+        return;
+      }
       if (prompt.allowOnceNum === null || prompt.denyNum === null) return; // half-rendered
       if (lastHandled.get(pane) === prompt.signature) return; // already answered
 
@@ -86,16 +89,17 @@ function main(): void {
         serverUp = true;
         log({ event: "server_up" });
       }
-      const blocked = new Set<string>();
-      for (const p of panes) {
-        if (p.agent_status === "blocked") {
-          blocked.add(p.pane_id);
-          void handlePane(p.pane_id);
-        }
-      }
-      // forget panes no longer blocked so a later identical prompt is answered again
+      // Scan every pane's detection buffer. herdr does not reliably classify
+      // Claude as an "agent" (status often stays "unknown"), so we don't gate on
+      // agent_status; the detector itself decides whether a prompt is present.
+      // A blocked status, when present, just prioritises that pane.
+      const ordered = [...panes].sort(
+        (a, b) => (b.agent_status === "blocked" ? 1 : 0) - (a.agent_status === "blocked" ? 1 : 0),
+      );
+      const present = new Set(ordered.map((p) => p.pane_id));
+      for (const p of ordered) void handlePane(p.pane_id);
       for (const pane of [...lastHandled.keys()]) {
-        if (!blocked.has(pane)) lastHandled.delete(pane);
+        if (!present.has(pane)) lastHandled.delete(pane);
       }
     } catch (e) {
       if (serverUp) {

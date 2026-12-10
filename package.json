@@ -12,7 +12,8 @@
     "dev": "tsc -p tsconfig.json --watch",
     "start": "node dist/cli.js",
     "test": "node --test dist/rules.test.js dist/detector.test.js",
-    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "sync-plugin": "node -e \"const fs=require('fs');for(const f of ['detector.ts','rules.ts','approver.ts','settings.ts','detector.test.ts','rules.test.ts'])fs.copyFileSync('src/'+f,'plugins/herdr-allow-once/src/'+f);console.log('synced shared modules -> plugins/herdr-allow-once/src')\""
   },
   "engines": {
     "node": ">=18"

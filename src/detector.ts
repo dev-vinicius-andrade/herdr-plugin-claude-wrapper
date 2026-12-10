@@ -143,10 +143,13 @@ export class PromptDetector {
 
     const { kind, event } = classify(t);
 
-    const qIdx = t.search(QUESTION);
-    const region = (qIdx >= 0 ? t.slice(Math.max(0, qIdx - 80)) : t).slice(0, 400);
+    // Signature is built only from stable parts (question wording, parsed
+    // options, extracted argument) — NOT raw trailing text, which can grow while
+    // a box lingers on screen and would otherwise cause repeat answers.
+    const qMatch = t.match(QUESTION);
+    const question = qMatch ? qMatch[0] : "";
     const optSig = options.map((o) => `${o.num}:${o.text}`).join("|");
-    const signature = (region + "##" + optSig + "##" + (event?.argument ?? "")).replace(/\s+/g, " ").trim();
+    const signature = (question + "##" + optSig + "##" + (event?.argument ?? "")).replace(/\s+/g, " ").trim();
 
     return { kind, event, signature, options, allowOnceNum, denyNum };
   }
