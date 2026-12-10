@@ -1,0 +1,27 @@
+{
+  "name": "herdr",
+  "version": "0.1.0",
+  "description": "Herd Claude Code terminals: auto-answer permission prompts (allow once) by config.",
+  "type": "commonjs",
+  "bin": {
+    "herdr": "dist/cli.js"
+  },
+  "main": "dist/cli.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "start": "node dist/cli.js",
+    "test": "node --test dist/rules.test.js dist/detector.test.js",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "node-pty": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

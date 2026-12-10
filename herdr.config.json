@@ -1,0 +1,18 @@
+{
+  "autoApprove": true,
+  "seedFromClaudeSettings": true,
+  "claudeSettingsPath": null,
+  "mode": "pty",
+  "allow": [],
+  "deny": [],
+  "ask": [],
+  "defaultDecision": "allow",
+  "promptKinds": [
+    "tool",
+    "edit"
+  ],
+  "approveUnparseable": false,
+  "promptPatterns": [],
+  "logFile": null,
+  "dryRun": false
+}
