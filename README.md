@@ -2,13 +2,45 @@
 
 [![CI](https://github.com/dev-vinicius-andrade/herdr-plugin-claude-wrapper/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-vinicius-andrade/herdr-plugin-claude-wrapper/actions/workflows/ci.yml)
 
-Herd Claude Code terminals. When you run Claude Code in **accept-edits** mode it
-still stops to ask permission for commands, MCP calls and anything outside the
-edit allowlist. `herdr` auto-answers those prompts with **"allow once"** (option
-1, the one-time *Yes*), driven by config and seeded from your existing
-`~/.claude/settings.json` so it still refuses what you already deny.
+Auto-answer Claude Code permission prompts with **"allow once"** — so an agent in
+**accept-edits** mode stops interrupting you for every command, MCP call or action
+outside the edit allowlist. Driven by config and seeded from your
+`~/.claude/settings.json`, so it still refuses what you already deny.
 
-Two mechanisms, use either or both:
+Two ways to run it:
+
+| Use it as | When |
+|-----------|------|
+| **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
+| **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
+
+## herdr plugin — install
+
+If you use **herdr 0.9+**, install straight from GitHub — no clone, no manual build:
+
+```bash
+herdr plugin install dev-vinicius-andrade/herdr-plugin-claude-wrapper/plugins/herdr-allow-once
+```
+
+herdr runs the build (`npm ci && npm run build`) on install, and the watcher
+auto-starts on the next herdr session restore. From then on it watches your panes
+and picks "allow once" whenever a Claude agent shows a permission prompt — per your
+rules, seeded from `~/.claude/settings.json`.
+
+Manage it:
+
+```bash
+herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.status   # state + recent decisions
+herdr plugin disable dev-vinicius-andrade.herdr-allow-once                # pause
+herdr plugin uninstall dev-vinicius-andrade.herdr-allow-once              # remove
+```
+
+Full plugin docs — config, local dev (`herdr plugin link`), safety:
+**[`plugins/herdr-allow-once/README.md`](plugins/herdr-allow-once/README.md)**.
+
+## Standalone wrapper (plain terminal)
+
+For running `claude` **outside** herdr. Two mechanisms, use either or both:
 
 | Path | What it is | Robust? | Covers |
 |------|------------|---------|--------|
@@ -16,14 +48,6 @@ Two mechanisms, use either or both:
 | **PTY** | `herdr` wraps `claude` in a pseudo-terminal, watches output, sends the keystroke. | Best-effort — parses the TUI. | Every prompt (trust folder, edits, tools). |
 
 The hook is the reliable core; the PTY path catches prompts a hook can't see.
-
-> **Running inside [herdr](https://herdr.dev)?** Use the native plugin instead of
-> this wrapper: [`plugins/herdr-allow-once`](plugins/herdr-allow-once) — it talks
-> to herdr's socket API (no PTY wrapping) and installs with
-> `herdr plugin install dev-vinicius-andrade/herdr-plugin-claude-wrapper/plugins/herdr-allow-once`.
-> This root wrapper is for running `claude` in a plain terminal, outside herdr.
-
-## Install
 
 ### Download
 
