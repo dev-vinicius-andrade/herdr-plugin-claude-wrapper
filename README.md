@@ -14,7 +14,7 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install
+## herdr plugin — install (v0.2.2)
 
 If you use **herdr 0.9+**, install straight from GitHub — no clone, no manual build:
 
