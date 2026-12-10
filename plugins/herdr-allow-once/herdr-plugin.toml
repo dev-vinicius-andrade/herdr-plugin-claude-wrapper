@@ -23,3 +23,28 @@ id = "status"
 title = "herdr-allow-once: status"
 contexts = ["pane", "workspace"]
 command = ["node", "dist/status.js"]
+
+[[actions]]
+id = "enable"
+title = "herdr-allow-once: enable"
+contexts = ["pane", "workspace"]
+command = ["node", "dist/control.js", "enable"]
+
+[[actions]]
+id = "disable"
+title = "herdr-allow-once: disable"
+contexts = ["pane", "workspace"]
+command = ["node", "dist/control.js", "disable"]
+
+[[actions]]
+id = "toggle"
+title = "herdr-allow-once: toggle"
+contexts = ["pane", "workspace"]
+command = ["node", "dist/control.js", "toggle"]
+
+# Live status panel. Open: herdr plugin pane open --plugin <id> --entrypoint panel
+[[panes]]
+id = "panel"
+title = "herdr-allow-once"
+placement = "split"
+command = ["node", "dist/panel.js"]

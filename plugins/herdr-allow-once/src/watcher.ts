@@ -4,6 +4,7 @@ import { loadConfig } from "./config.js";
 import { PromptDetector } from "./detector.js";
 import { resolve as resolvePrompt } from "./approver.js";
 import { resolveSocketPath, api } from "./herdr.js";
+import { isEnabled, writeRuntime, type Runtime, type Decision } from "./state.js";
 
 const POLL_MS = Number(process.env.HERDR_ALLOW_ONCE_POLL_MS) || 600;
 
@@ -38,6 +39,24 @@ function main(): void {
   const inFlight = new Set<string>();
   let serverUp = true;
 
+  const rt: Runtime = {
+    startedAt: new Date().toISOString(),
+    lastPollTs: Date.now(),
+    pid: process.pid,
+    serverUp: true,
+    answered: 0,
+    recent: [],
+  };
+  const record = (d: Decision) => {
+    rt.recent.push(d);
+    if (rt.recent.length > 20) rt.recent.shift();
+  };
+  const heartbeat = () => {
+    rt.lastPollTs = Date.now();
+    rt.serverUp = serverUp;
+    writeRuntime(rt);
+  };
+
   const handlePane = async (pane: string) => {
     if (inFlight.has(pane)) return;
     inFlight.add(pane);
@@ -67,14 +86,29 @@ function main(): void {
 
       const num = res.action === "allow" ? prompt.allowOnceNum : prompt.denyNum;
       if (num === null) return;
-      lastHandled.set(pane, prompt.signature);
 
+      const detail = `${prompt.event?.tool ?? prompt.kind}${prompt.event?.argument ? " " + prompt.event.argument : ""}`;
+
+      if (!isEnabled()) {
+        lastHandled.set(pane, prompt.signature);
+        log({ event: "paused", pane, action: res.action, detail });
+        record({ ts: new Date().toISOString(), pane, action: "paused", detail });
+        writeRuntime(rt);
+        return;
+      }
+
+      lastHandled.set(pane, prompt.signature);
       if (config.dryRun) {
         log({ event: "dry_run", pane, wouldSend: [String(num), "enter"] });
+        record({ ts: new Date().toISOString(), pane, action: "dry-run", detail });
+        writeRuntime(rt);
         return;
       }
       await api.sendKeys(socketPath, pane, [String(num), "enter"]);
       log({ event: "sent", pane, keys: [String(num), "enter"], action: res.action });
+      rt.answered += 1;
+      record({ ts: new Date().toISOString(), pane, action: res.action, detail });
+      writeRuntime(rt);
     } catch (e) {
       log({ event: "pane_error", pane, error: (e as Error).message });
     } finally {
@@ -106,6 +140,8 @@ function main(): void {
         serverUp = false;
         log({ event: "server_down", error: (e as Error).message });
       }
+    } finally {
+      heartbeat();
     }
   };
 
@@ -120,6 +156,7 @@ function main(): void {
     seededFrom: loaded.seededFrom,
   });
 
+  writeRuntime(rt);
   setInterval(() => void tick(), POLL_MS);
   void tick();
 }

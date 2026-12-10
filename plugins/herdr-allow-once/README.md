@@ -10,8 +10,9 @@ no PTY wrapping — it talks to herdr's socket API.
 
 ## How it works
 
-1. **Poll** `pane.list` (~600ms) for any pane whose `agent_status` is `blocked`.
-2. **Read** that pane's detection buffer: `pane.read --source detection`.
+1. **Poll** `pane.list` (~600ms) across **all** panes (herdr's agent-status
+   classification is unreliable for Claude, so we don't gate on it).
+2. **Read** each pane's detection buffer: `pane.read --source detection`.
 3. **Detect** the permission box and map its options (shared detector — collapsed
    TUI options, dash-delimited command, Yes/No mapping).
 4. **Decide** via rules (deny > ask > allow; unmatched → `defaultDecision`).
@@ -78,13 +79,67 @@ Env quick-toggles: `HERDR_ALLOW_ONCE_DRYRUN=1`, `HERDR_ALLOW_ONCE_DISABLE=1`,
   actions auto-approve.
 - `dryRun:true` logs decisions without sending keys — watch it first.
 
+## Turn it on/off (live)
+
+Three actions flip answering on/off **without restarting** the watcher — it reads
+the state each poll:
+
+```bash
+herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.toggle
+herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.enable
+herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.disable
+```
+
+While OFF the watcher keeps running and logging (as `paused`) but sends no keys.
+
+Bind a key in your herdr `config.toml` to toggle it fast:
+
+```toml
+[[keys.command]]
+key = "prefix+a"                 # herdr prefix + a
+type = "plugin_action"
+command = "dev-vinicius-andrade.herdr-allow-once.toggle"
+description = "allow-once on/off"
+```
+
+## Live status panel
+
+A dockable pane shows state at a glance — **green border = ON, red = OFF**,
+watcher health, answered count, and recent decisions (refreshes every second):
+
+```bash
+herdr plugin pane open --plugin dev-vinicius-andrade.herdr-allow-once --entrypoint panel
+```
+
+```
+┌───────────────────────────────────────────┐
+│ herdr-allow-once                            │
+├───────────────────────────────────────────┤
+│   ● ON    watcher: running (pid 371180)     │
+│  answered: 1   last poll: 0s ago  server: up│
+├───────────────────────────────────────────┤
+│ recent decisions                            │
+│  20:50:15 ✓ wW:p8  PowerShell sudo Get-Chi… │
+└───────────────────────────────────────────┘
+```
+
+Bind a key to open it (it's a pane entrypoint, so run the CLI via `type="shell"`):
+
+```toml
+[[keys.command]]
+key = "prefix+p"
+type = "shell"
+command = "herdr plugin pane open --plugin dev-vinicius-andrade.herdr-allow-once --entrypoint panel"
+```
+
 ## Status & logs
 
 ```bash
 herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.status
 ```
 
-Shows watcher state, config, and recent decisions. Full JSONL log:
+Prints ON/OFF, watcher health, answered count, config, and recent decisions (read
+back via `herdr plugin log list`). Full JSONL log:
 `<state-dir>/herdr-allow-once.log` (state dir = `HERDR_PLUGIN_STATE_DIR`).
 
 ## Uninstall
