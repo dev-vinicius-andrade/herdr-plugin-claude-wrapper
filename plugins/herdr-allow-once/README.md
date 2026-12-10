@@ -24,6 +24,18 @@ pane and self-heals across herdr restarts.
 
 A `[[startup]]` hook launches a single detached watcher (pidfile-guarded).
 
+### Platform / transport
+
+The watcher talks to herdr over the socket in `HERDR_SOCKET_PATH`:
+
+- **Linux / macOS** — a Unix domain socket; connected by its path directly.
+- **Windows** — herdr (Rust `interprocess`) exposes the socket as a **named pipe
+  whose name is the full `.sock` path**, e.g. `\\.\pipe\C:\Users\you\AppData\
+  Roaming\herdr\herdr.sock`. Node can't connect to the `.sock` file directly
+  (`ENOTSOCK`), so `socketEndpoint()` prefixes `\\.\pipe\` on win32. Without this
+  the watcher runs but reports `server: down` and answers nothing (fixed in
+  0.2.2).
+
 ## Install
 
 ```bash
