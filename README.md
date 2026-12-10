@@ -19,10 +19,25 @@ The hook is the reliable core; the PTY path catches prompts a hook can't see.
 
 ## Install
 
-```powershell
-npm install
-npm run build
+### Download
+
+```bash
+git clone https://github.com/dev-vinicius-andrade/herdr-plugin-claude-wrapper.git herdr
+cd herdr
 ```
+
+No git? Grab the ZIP from the repo's **Code → Download ZIP** and extract it.
+
+### Quickstart (the OS you run claude on)
+
+```bash
+npm install          # builds the native node-pty module
+npm run build        # compile TypeScript -> dist/
+npm link             # optional: expose a global `herdr` command
+herdr -- --version   # verify (wraps claude)
+```
+
+Then run `herdr --` in place of `claude`. See [PTY path](#pty-path--wrap-claude).
 
 Node 18+ (tested on 22/26). `node-pty` is a native module — **install it on the
 OS you run claude on**. `node_modules` built on Windows will not load under
