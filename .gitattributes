@@ -1,0 +1,12 @@
+# Normalize all text files to LF in the repo (Windows + WSL both used here).
+* text=auto eol=lf
+
+# Shell / JS entrypoints must stay LF (shebang).
+*.sh text eol=lf
+*.js text eol=lf
+*.ts text eol=lf
+
+# Binaries — never touch.
+*.png binary
+*.node binary
+*.raw binary
