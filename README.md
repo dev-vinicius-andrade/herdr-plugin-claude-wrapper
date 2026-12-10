@@ -17,6 +17,12 @@ Two mechanisms, use either or both:
 
 The hook is the reliable core; the PTY path catches prompts a hook can't see.
 
+> **Running inside [herdr](https://herdr.dev)?** Use the native plugin instead of
+> this wrapper: [`plugins/herdr-allow-once`](plugins/herdr-allow-once) — it talks
+> to herdr's socket API (no PTY wrapping) and installs with
+> `herdr plugin install dev-vinicius-andrade/herdr-plugin-claude-wrapper/plugins/herdr-allow-once`.
+> This root wrapper is for running `claude` in a plain terminal, outside herdr.
+
 ## Install
 
 ### Download

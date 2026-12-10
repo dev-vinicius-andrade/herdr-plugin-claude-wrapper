@@ -1,0 +1,153 @@
+import type { PromptKind } from "./config.js";
+import type { ToolEvent } from "./rules.js";
+
+// eslint-disable-next-line no-control-regex
+const ANSI = /[\u001B\u009B][[\]()#;?]*(?:(?:[a-zA-Z\d]*(?:;[a-zA-Z\d]*)*)?\u0007|(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~])/g;
+
+export function stripAnsi(s: string): string {
+  return s.replace(ANSI, "");
+}
+
+/** Runs of box-drawing / dash characters the TUI uses as separators. */
+const DASHRUN = /(?:[─-╿]|-){4,}/g;
+
+export interface PromptOption {
+  num: number;
+  text: string;
+}
+
+export interface DetectedPrompt {
+  kind: PromptKind;
+  event: ToolEvent | null;
+  /** stable-ish fingerprint used to avoid answering the same prompt twice */
+  signature: string;
+  options: PromptOption[];
+  /** option number that means "allow once" (Yes, this time only) */
+  allowOnceNum: number | null;
+  /** option number that means "no / reject" */
+  denyNum: number | null;
+}
+
+const QUESTION = /Do you (?:want to|trust)/i;
+// Trailing hint strip for the last option.
+const HINT = /\s{2,}|·|•|\btab to\b|\besc to\b|\bctrl\+x\b|[\r\n;]/i;
+
+/**
+ * Parse numbered Yes/No options. Robust to the TUI collapsing every option onto
+ * a single line (cursor-positioned rendering loses the newlines on ANSI strip),
+ * so we anchor on `N. Yes` / `N. No` and slice between consecutive anchors.
+ */
+function parseOptions(tail: string): PromptOption[] {
+  const anchors = [...tail.matchAll(/(\d+)\.\s+(Yes|No)\b/gi)];
+  const opts: PromptOption[] = [];
+  for (let i = 0; i < anchors.length; i++) {
+    const a = anchors[i]!;
+    const start = a.index ?? 0;
+    const end = i + 1 < anchors.length ? anchors[i + 1]!.index ?? tail.length : tail.length;
+    let seg = tail.slice(start, end);
+    seg = seg.replace(/^\s*\d+\.\s+/, ""); // drop the "N. "
+    const cut = seg.search(HINT);
+    if (cut >= 0) seg = seg.slice(0, cut);
+    const text = seg.replace(/\s+/g, " ").trim();
+    const num = Number(a[1]);
+    if (!opts.some((o) => o.num === num)) opts.push({ num, text });
+  }
+  return opts;
+}
+
+function pickAllowOnce(opts: PromptOption[]): number | null {
+  const once = opts.find(
+    (o) =>
+      /^yes\b/i.test(o.text) &&
+      !/ask again|allow all|for the rest|this session|always|auto[- ]?accept/i.test(o.text),
+  );
+  if (once) return once.num;
+  const anyYes = opts.find((o) => /^yes\b/i.test(o.text));
+  return anyYes ? anyYes.num : null;
+}
+
+function pickDeny(opts: PromptOption[]): number | null {
+  const no = opts.find((o) => /^no\b/i.test(o.text));
+  return no ? no.num : null;
+}
+
+function normalizeTool(raw: string): string {
+  if (/powershell/i.test(raw)) return "PowerShell";
+  if (/zsh|sh|shell/i.test(raw) && !/bash/i.test(raw)) return "Bash";
+  return "Bash";
+}
+
+/** Command between the last two dash-runs before the question, "" if none. */
+function extractCommand(region: string): string {
+  const parts = region
+    .split(DASHRUN)
+    .map((s) => s.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  return parts.length > 1 ? parts[parts.length - 1]! : "";
+}
+
+/**
+ * Classify by the QUESTION wording (header-independent — the box header often
+ * scrolls out of the tail window) and best-effort extract the tool + argument.
+ */
+function classify(tail: string): { kind: PromptKind; event: ToolEvent | null } {
+  const qIdx = tail.search(QUESTION);
+  const region = qIdx > 0 ? tail.slice(0, qIdx) : tail;
+  const qText = qIdx >= 0 ? tail.slice(qIdx, qIdx + 80) : "";
+
+  // Edit / write prompts.
+  if (/make this edit|apply this (?:edit|change)/i.test(qText) || /Edit file|Create file|Write file/i.test(region)) {
+    const f = region.match(/([^\s│|"'`]+\.[A-Za-z0-9]+)(?=[\s│|"'`]*$)/m) ?? region.match(/([^\s│|"'`]+\.[A-Za-z0-9]+)/);
+    return { kind: "edit", event: { tool: "Edit", argument: f ? (f[1] ?? "") : "" } };
+  }
+
+  // Folder-trust prompt — never auto-answerable as a tool.
+  if (/trust (?:the files|this folder)/i.test(qText) || /trust the files in this folder/i.test(region)) {
+    return { kind: "trust", event: null };
+  }
+
+  // "Do you want to proceed?" == tool/command confirmation.
+  const toolM = region.match(/\b(Bash|PowerShell|Shell|Zsh)\b\s*command/i);
+  const tool = toolM ? normalizeTool(toolM[1] ?? "") : "Bash";
+  return { kind: "tool", event: { tool, argument: extractCommand(region) } };
+}
+
+export class PromptDetector {
+  private tail = "";
+  private readonly max: number;
+  private readonly extra: RegExp[];
+
+  constructor(opts: { maxTail?: number; extraPatterns?: string[] } = {}) {
+    this.max = opts.maxTail ?? 8000;
+    this.extra = (opts.extraPatterns ?? []).map((p) => new RegExp(p, "i"));
+  }
+
+  feed(chunk: string): DetectedPrompt | null {
+    this.tail = (this.tail + stripAnsi(chunk)).slice(-this.max);
+    return this.inspect();
+  }
+
+  snapshot(): string {
+    return this.tail;
+  }
+
+  private inspect(): DetectedPrompt | null {
+    const t = this.tail;
+    const looksLikePrompt = QUESTION.test(t) || this.extra.some((r) => r.test(t));
+    if (!looksLikePrompt) return null;
+
+    const options = parseOptions(t);
+    const allowOnceNum = pickAllowOnce(options);
+    const denyNum = pickDeny(options);
+    if (allowOnceNum === null && denyNum === null) return null;
+
+    const { kind, event } = classify(t);
+
+    const qIdx = t.search(QUESTION);
+    const region = (qIdx >= 0 ? t.slice(Math.max(0, qIdx - 80)) : t).slice(0, 400);
+    const optSig = options.map((o) => `${o.num}:${o.text}`).join("|");
+    const signature = (region + "##" + optSig + "##" + (event?.argument ?? "")).replace(/\s+/g, " ").trim();
+
+    return { kind, event, signature, options, allowOnceNum, denyNum };
+  }
+}
