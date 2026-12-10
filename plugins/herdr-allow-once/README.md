@@ -33,6 +33,14 @@ herdr plugin install dev-vinicius-andrade/herdr-plugin-claude-wrapper/plugins/he
 herdr runs the `[[build]]` steps (`npm ci`, `npm run build`) on install. Needs
 Node 18+. The watcher auto-starts on the next herdr session restore.
 
+Installed mid-session? The `[[startup]]` hook hasn't fired yet, so start the
+watcher without restarting herdr:
+
+```bash
+herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.start    # idempotent
+herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.restart  # after a rebuild
+```
+
 ### Local development
 
 ```bash

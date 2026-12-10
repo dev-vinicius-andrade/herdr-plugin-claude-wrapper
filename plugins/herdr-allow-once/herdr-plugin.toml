@@ -1,7 +1,7 @@
 # herdr-allow-once — auto-answer Claude Code permission prompts with "allow once".
 id = "dev-vinicius-andrade.herdr-allow-once"
 name = "herdr-allow-once"
-version = "0.2.0"
+version = "0.2.1"
 min_herdr_version = "0.9.0"
 description = "Watches herdr panes; when a Claude agent blocks on a permission prompt, picks 'allow once' per your rules."
 platforms = ["linux", "macos", "windows"]
@@ -23,6 +23,18 @@ id = "status"
 title = "herdr-allow-once: status"
 contexts = ["pane", "workspace"]
 command = ["node", "dist/status.js"]
+
+[[actions]]
+id = "start"
+title = "herdr-allow-once: start watcher"
+contexts = ["pane", "workspace"]
+command = ["node", "dist/startup.js", "start"]
+
+[[actions]]
+id = "restart"
+title = "herdr-allow-once: restart watcher"
+contexts = ["pane", "workspace"]
+command = ["node", "dist/startup.js", "restart"]
 
 [[actions]]
 id = "enable"

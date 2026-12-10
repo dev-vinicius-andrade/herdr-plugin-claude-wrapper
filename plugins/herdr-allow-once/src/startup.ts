@@ -45,9 +45,32 @@ function launch(): void {
   }
 }
 
+function stopExisting(): void {
+  if (!existsSync(pidFile)) return;
+  const pid = Number(readFileSync(pidFile, "utf8").trim());
+  if (Number.isInteger(pid) && pid > 0) {
+    try {
+      process.kill(pid);
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
 if (!existsSync(watcher)) {
   process.stderr.write(`herdr-allow-once: build missing (${watcher}); run npm run build\n`);
   process.exit(1);
 }
-if (!existingWatcher()) launch();
+
+const mode = process.argv[2]; // "", "start", "restart"
+if (mode === "restart") {
+  stopExisting();
+  launch();
+  process.stdout.write("herdr-allow-once: watcher restarted\n");
+} else if (existingWatcher()) {
+  process.stdout.write("herdr-allow-once: watcher already running\n");
+} else {
+  launch();
+  process.stdout.write("herdr-allow-once: watcher started\n");
+}
 process.exit(0);
