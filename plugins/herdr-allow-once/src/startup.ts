@@ -29,10 +29,13 @@ function existingWatcher(): boolean {
 }
 
 function launch(): void {
+  // cwd = state dir, not the install checkout: a process's cwd locks that dir on
+  // Windows, which blocks herdr from cleaning the old install generation on the
+  // next update (os error 32). The watcher needs no particular cwd.
   const child = spawn(process.execPath, [watcher], {
     detached: true,
     stdio: "ignore",
-    cwd: root,
+    cwd: stateDir,
     env: process.env,
   });
   child.unref();

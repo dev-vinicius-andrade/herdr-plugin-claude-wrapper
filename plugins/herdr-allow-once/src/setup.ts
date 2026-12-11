@@ -185,10 +185,14 @@ function startWatcher(dir: string): "started" | "restarted" | "missing-build" {
   }
 
   mkdirSync(dir, { recursive: true });
+  // cwd = the stable state dir, NOT the install checkout: a process's cwd locks
+  // that directory on Windows, and herdr must be able to delete the old install
+  // generation on the next update ("cleanup deferred: os error 32"). The watcher
+  // resolves everything by absolute path + env, so its cwd is free to move.
   const child = spawn(process.execPath, [watcher], {
     detached: true,
     stdio: "ignore",
-    cwd: pluginRoot,
+    cwd: dir,
     env: { ...process.env, HERDR_PLUGIN_STATE_DIR: dir, HERDR_PLUGIN_ROOT: pluginRoot },
   });
   child.unref();
