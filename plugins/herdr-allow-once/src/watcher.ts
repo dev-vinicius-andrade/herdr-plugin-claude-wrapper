@@ -3,22 +3,25 @@ import { join } from "node:path";
 import { loadConfig } from "./config.js";
 import { PromptDetector } from "./detector.js";
 import { resolve as resolvePrompt } from "./approver.js";
-import { resolveSocketPath, api } from "./herdr.js";
+import { discoverSockets, sessionLabel, api } from "./herdr.js";
 import { isEnabled, writeRuntime, type Runtime, type Decision } from "./state.js";
 
 const POLL_MS = Number(process.env.HERDR_ALLOW_ONCE_POLL_MS) || 600;
 
 /**
- * Poll herdr for panes whose agent is `blocked`; read the detection buffer,
- * run the detector, and send the "allow once" key when the rules allow it.
- * Polling (vs a subscription) because agent-status subscriptions are per-pane
- * and connections are one-shot — polling covers all panes and self-heals across
- * herdr restarts.
+ * Poll every herdr session socket for panes blocked on a permission prompt; read
+ * the detection buffer, run the detector, and send the "allow once" key when the
+ * rules allow it.
+ *
+ * herdr 0.9.5 runs one server per session (its own socket), so the watcher
+ * re-discovers the full socket set each tick and polls all of them — one watcher
+ * covers every session, and sessions that start or stop are picked up/dropped
+ * automatically. Polling (vs a subscription) because connections are one-shot and
+ * self-heal across herdr restarts.
  */
 function main(): void {
   const loaded = loadConfig();
   const { config } = loaded;
-  const socketPath = resolveSocketPath(config.socketPath);
 
   const logPath =
     config.logFile ??
@@ -34,33 +37,33 @@ function main(): void {
     }
   };
 
-  // De-dup: remember the last prompt signature we answered per pane.
+  // De-dup / concurrency guards, keyed by "<socket>\u0000<pane>" so the same pane
+  // id in two different sessions never collides.
   const lastHandled = new Map<string, string>();
   const inFlight = new Set<string>();
-  let serverUp = true;
+  // Per-socket up/down, so we log a transition once rather than every poll.
+  const socketUp = new Map<string, boolean>();
 
   const rt: Runtime = {
     startedAt: new Date().toISOString(),
     lastPollTs: Date.now(),
     pid: process.pid,
-    serverUp: true,
+    serverUp: false,
     answered: 0,
     recent: [],
+    sessions: [],
   };
   const record = (d: Decision) => {
     rt.recent.push(d);
     if (rt.recent.length > 20) rt.recent.shift();
   };
-  const heartbeat = () => {
-    rt.lastPollTs = Date.now();
-    rt.serverUp = serverUp;
-    writeRuntime(rt);
-  };
+
+  const key = (socket: string, pane: string) => `${socket}\u0000${pane}`;
 
   // Stamp a per-workspace sidebar badge each poll (ttl > poll, so it vanishes
   // within a few seconds if the watcher dies — absence means "not running").
   // No pane/process spawn: pushed over the socket the watcher already holds.
-  const updateIndicator = (workspaceIds: Array<string | undefined>) => {
+  const updateIndicator = (socket: string, workspaceIds: Array<string | undefined>) => {
     if (!config.showIndicator) return;
     const on = isEnabled();
     const value = on ? `● on${rt.answered ? ` ✓${rt.answered}` : ""}` : "○ off";
@@ -69,30 +72,33 @@ function main(): void {
       if (!ws || seen.has(ws)) continue;
       seen.add(ws);
       void api
-        .workspaceReportMetadata(socketPath, ws, { [config.indicatorToken]: value }, POLL_MS * 5)
+        .workspaceReportMetadata(socket, ws, { [config.indicatorToken]: value }, POLL_MS * 5)
         .catch(() => {
           /* indicator is best-effort */
         });
     }
   };
 
-  const handlePane = async (pane: string) => {
-    if (inFlight.has(pane)) return;
-    inFlight.add(pane);
+  const handlePane = async (socket: string, pane: string) => {
+    const k = key(socket, pane);
+    if (inFlight.has(k)) return;
+    inFlight.add(k);
     try {
-      const rd = await api.paneRead(socketPath, pane);
+      const rd = await api.paneRead(socket, pane);
       const text = rd.read?.text ?? "";
       const prompt = new PromptDetector().feed(text);
       if (!prompt) {
-        lastHandled.delete(pane); // no prompt now -> a later one can be answered
+        lastHandled.delete(k); // no prompt now -> a later one can be answered
         return;
       }
       if (prompt.allowOnceNum === null || prompt.denyNum === null) return; // half-rendered
-      if (lastHandled.get(pane) === prompt.signature) return; // already answered
+      if (lastHandled.get(k) === prompt.signature) return; // already answered
 
       const res = resolvePrompt(prompt, config, loaded.rules);
+      const session = sessionLabel(socket);
       log({
         event: "prompt",
+        session,
         pane,
         kind: prompt.kind,
         tool: prompt.event?.tool,
@@ -107,40 +113,41 @@ function main(): void {
       if (num === null) return;
 
       const detail = `${prompt.event?.tool ?? prompt.kind}${prompt.event?.argument ? " " + prompt.event.argument : ""}`;
+      const paneLabel = `${session}:${pane}`;
 
       if (!isEnabled()) {
-        lastHandled.set(pane, prompt.signature);
-        log({ event: "paused", pane, action: res.action, detail });
-        record({ ts: new Date().toISOString(), pane, action: "paused", detail });
+        lastHandled.set(k, prompt.signature);
+        log({ event: "paused", session, pane, action: res.action, detail });
+        record({ ts: new Date().toISOString(), pane: paneLabel, action: "paused", detail });
         writeRuntime(rt);
         return;
       }
 
-      lastHandled.set(pane, prompt.signature);
+      lastHandled.set(k, prompt.signature);
       if (config.dryRun) {
-        log({ event: "dry_run", pane, wouldSend: [String(num), "enter"] });
-        record({ ts: new Date().toISOString(), pane, action: "dry-run", detail });
+        log({ event: "dry_run", session, pane, wouldSend: [String(num), "enter"] });
+        record({ ts: new Date().toISOString(), pane: paneLabel, action: "dry-run", detail });
         writeRuntime(rt);
         return;
       }
-      await api.sendKeys(socketPath, pane, [String(num), "enter"]);
-      log({ event: "sent", pane, keys: [String(num), "enter"], action: res.action });
+      await api.sendKeys(socket, pane, [String(num), "enter"]);
+      log({ event: "sent", session, pane, keys: [String(num), "enter"], action: res.action });
       rt.answered += 1;
-      record({ ts: new Date().toISOString(), pane, action: res.action, detail });
+      record({ ts: new Date().toISOString(), pane: paneLabel, action: res.action, detail });
       writeRuntime(rt);
     } catch (e) {
-      log({ event: "pane_error", pane, error: (e as Error).message });
+      log({ event: "pane_error", session: sessionLabel(socket), pane, error: (e as Error).message });
     } finally {
-      inFlight.delete(pane);
+      inFlight.delete(k);
     }
   };
 
-  const tick = async () => {
+  const tickSocket = async (socket: string): Promise<boolean> => {
     try {
-      const { panes } = await api.paneList(socketPath);
-      if (!serverUp) {
-        serverUp = true;
-        log({ event: "server_up" });
+      const { panes } = await api.paneList(socket);
+      if (socketUp.get(socket) !== true) {
+        socketUp.set(socket, true);
+        log({ event: "server_up", session: sessionLabel(socket), socket });
       }
       // Scan every pane's detection buffer. herdr does not reliably classify
       // Claude as an "agent" (status often stays "unknown"), so we don't gate on
@@ -149,25 +156,44 @@ function main(): void {
       const ordered = [...panes].sort(
         (a, b) => (b.agent_status === "blocked" ? 1 : 0) - (a.agent_status === "blocked" ? 1 : 0),
       );
-      const present = new Set(ordered.map((p) => p.pane_id));
-      for (const p of ordered) void handlePane(p.pane_id);
-      for (const pane of [...lastHandled.keys()]) {
-        if (!present.has(pane)) lastHandled.delete(pane);
+      const present = new Set(ordered.map((p) => key(socket, p.pane_id)));
+      for (const p of ordered) void handlePane(socket, p.pane_id);
+      for (const k of [...lastHandled.keys()]) {
+        if (k.startsWith(socket + "\u0000") && !present.has(k)) lastHandled.delete(k);
       }
-      updateIndicator(ordered.map((p) => p.workspace_id));
+      updateIndicator(socket, ordered.map((p) => p.workspace_id));
+      return true;
     } catch (e) {
-      if (serverUp) {
-        serverUp = false;
-        log({ event: "server_down", error: (e as Error).message });
+      if (socketUp.get(socket) !== false) {
+        socketUp.set(socket, false);
+        log({ event: "server_down", session: sessionLabel(socket), socket, error: (e as Error).message });
       }
-    } finally {
-      heartbeat();
+      return false;
     }
+  };
+
+  const tick = async () => {
+    const sockets = discoverSockets(config.socketPath);
+    // Drop state for sockets that no longer exist (session closed).
+    const live = new Set(sockets);
+    for (const s of [...socketUp.keys()]) if (!live.has(s)) socketUp.delete(s);
+    for (const k of [...lastHandled.keys()]) {
+      const s = k.slice(0, k.indexOf("\u0000"));
+      if (!live.has(s)) lastHandled.delete(k);
+    }
+
+    const results = await Promise.all(sockets.map((s) => tickSocket(s)));
+    const upSessions = sockets.filter((_, i) => results[i]).map(sessionLabel);
+
+    rt.lastPollTs = Date.now();
+    rt.serverUp = upSessions.length > 0;
+    rt.sessions = upSessions;
+    writeRuntime(rt);
   };
 
   log({
     event: "start",
-    socketPath,
+    sockets: discoverSockets(config.socketPath),
     pollMs: POLL_MS,
     autoApprove: config.autoApprove,
     defaultDecision: config.defaultDecision,

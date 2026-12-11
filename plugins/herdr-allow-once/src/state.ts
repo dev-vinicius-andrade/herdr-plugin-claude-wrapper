@@ -39,9 +39,12 @@ export interface Runtime {
   startedAt: string;
   lastPollTs: number;
   pid: number;
+  /** true if at least one session socket responded on the last poll. */
   serverUp: boolean;
   answered: number;
   recent: Decision[];
+  /** Session names reachable on the last poll (0.9.5 multi-session). */
+  sessions?: string[];
 }
 
 export function readRuntime(dir = stateDir()): Runtime | null {

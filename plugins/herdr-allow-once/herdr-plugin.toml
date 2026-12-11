@@ -1,7 +1,7 @@
 # herdr-allow-once — auto-answer Claude Code permission prompts with "allow once".
 id = "dev-vinicius-andrade.herdr-allow-once"
 name = "herdr-allow-once"
-version = "0.3.2"
+version = "0.4.0"
 min_herdr_version = "0.9.0"
 description = "Watches herdr panes; when a Claude agent blocks on a permission prompt, picks 'allow once' per your rules."
 platforms = ["linux", "macos", "windows"]

@@ -1,4 +1,5 @@
 import * as net from "node:net";
+import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -15,16 +16,61 @@ import { join } from "node:path";
  *           {"id":"req_1","error":{"code":"...","message":"..."}}
  */
 
+/** herdr's base config dir: %APPDATA%\herdr on Windows, ~/.config/herdr else. */
+export function herdrBaseDir(): string {
+  if (process.platform === "win32") {
+    return join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "herdr");
+  }
+  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "herdr");
+}
+
 export function resolveSocketPath(override?: string | null): string {
   if (override) return override;
   if (process.env.HERDR_SOCKET_PATH) return process.env.HERDR_SOCKET_PATH;
   const name = process.env.HERDR_SESSION;
-  if (process.platform === "win32") {
-    const base = join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "herdr");
-    return name ? join(base, "sessions", name, "herdr.sock") : join(base, "herdr.sock");
-  }
-  const base = join(homedir(), ".config", "herdr");
+  const base = herdrBaseDir();
   return name ? join(base, "sessions", name, "herdr.sock") : join(base, "herdr.sock");
+}
+
+/**
+ * All herdr control sockets to watch. herdr 0.9.5 runs one server per session,
+ * each with its own socket at `<base>/sessions/<name>/herdr.sock` — there is no
+ * single global socket anymore. A single watcher covers every session by polling
+ * all of them, re-reading the set each tick so sessions that start or stop are
+ * picked up automatically.
+ *
+ * Precedence:
+ *   - explicit override (config.socketPath) wins and pins to that one socket;
+ *   - otherwise every `sessions/<name>/herdr.sock` plus, if set, the injected
+ *     HERDR_SOCKET_PATH (so a startup/action-spawned watcher still covers its own
+ *     session even if its dir hasn't materialised yet);
+ *   - if none are found, fall back to the legacy single-socket layout so older
+ *     herdr (pre-session-split) still works.
+ */
+export function discoverSockets(override?: string | null): string[] {
+  if (override) return [override];
+
+  const out = new Set<string>();
+  const sessionsDir = join(herdrBaseDir(), "sessions");
+  try {
+    for (const ent of readdirSync(sessionsDir, { withFileTypes: true })) {
+      if (ent.isDirectory()) out.add(join(sessionsDir, ent.name, "herdr.sock"));
+    }
+  } catch {
+    /* no sessions dir — older herdr, or none up yet */
+  }
+  if (process.env.HERDR_SOCKET_PATH) out.add(process.env.HERDR_SOCKET_PATH);
+  if (out.size === 0) out.add(resolveSocketPath(override));
+  return [...out];
+}
+
+/** Human label for a socket: its session name, else the file's dir. */
+export function sessionLabel(socketPath: string): string {
+  const parts = socketPath.replace(/[\\/]+$/, "").split(/[\\/]/);
+  const i = parts.lastIndexOf("sessions");
+  const named = i >= 0 ? parts[i + 1] : undefined;
+  if (named) return named;
+  return parts[parts.length - 2] ?? socketPath;
 }
 
 /**

@@ -17,6 +17,8 @@ function main(): void {
   if (rt) {
     const age = Math.round((Date.now() - rt.lastPollTs) / 1000);
     out.push(`  answered:  ${rt.answered}   last poll: ${age}s ago   server: ${rt.serverUp ? "up" : "down"}`);
+    const sessions = rt.sessions ?? [];
+    out.push(`  sessions:  ${sessions.length ? sessions.join(", ") : "(none reachable)"}`);
   }
   out.push(`  mode:      ${config.autoApprove ? `auto (${config.defaultDecision})` : "autoApprove=false"}${config.dryRun ? " [dry-run]" : ""}`);
   out.push(`  kinds:     ${config.promptKinds.join(", ")}`);
