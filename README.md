@@ -14,7 +14,7 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.3.0)
+## herdr plugin — install (v0.3.2)
 
 If you use **herdr 0.9+**, install straight from GitHub — no clone, no manual build:
 
@@ -36,8 +36,13 @@ Manage it:
 herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.status   # state + recent decisions
 # prefix+a toggles on/off live; or:
 herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.disable  # pause
+herdr plugin update dev-vinicius-andrade.herdr-allow-once --yes           # pull latest
 herdr plugin uninstall dev-vinicius-andrade.herdr-allow-once              # remove
 ```
+
+On **0.3.1 or older?** Update — 0.3.2 fixes a Windows install-cleanup lock
+(`Plugin cleanup deferred: ... os error 32`) by no longer pinning the watcher's
+working directory to its install dir.
 
 Full plugin docs — config, local dev (`herdr plugin link`), safety:
 **[`plugins/herdr-allow-once/README.md`](plugins/herdr-allow-once/README.md)**.
