@@ -1,7 +1,7 @@
 # herdr-allow-once — auto-answer Claude Code permission prompts with "allow once".
 id = "dev-vinicius-andrade.herdr-allow-once"
 name = "herdr-allow-once"
-version = "0.2.3"
+version = "0.3.0"
 min_herdr_version = "0.9.0"
 description = "Watches herdr panes; when a Claude agent blocks on a permission prompt, picks 'allow once' per your rules."
 platforms = ["linux", "macos", "windows"]
@@ -13,6 +13,13 @@ command = ["npm", "ci"]
 [[build]]
 command = ["npm", "run", "build"]
 
+# Install-time setup: patches config.toml (prefix+a toggle keybinding + the
+# $allow_once sidebar badge row, unless opted out) and starts the watcher.
+# Runs in the invoking shell env, where node is on PATH even under fnm/nvm.
+# Opt out of the badge: set HERDR_ALLOW_ONCE_NO_BADGE=1 before install.
+[[build]]
+command = ["node", "dist/setup.js"]
+
 # One-shot: spawns the detached watcher and returns.
 [[startup]]
 command = ["node", "dist/startup.js"]
@@ -23,6 +30,12 @@ id = "status"
 title = "herdr-allow-once: status"
 contexts = ["pane", "workspace"]
 command = ["node", "dist/status.js"]
+
+[[actions]]
+id = "setup"
+title = "herdr-allow-once: setup (config + start)"
+contexts = ["pane", "workspace"]
+command = ["node", "dist/setup.js"]
 
 [[actions]]
 id = "start"
