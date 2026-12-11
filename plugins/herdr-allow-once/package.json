@@ -1,6 +1,6 @@
 {
   "name": "herdr-allow-once",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "herdr plugin: auto-answer Claude Code permission prompts with 'allow once'.",
   "type": "commonjs",

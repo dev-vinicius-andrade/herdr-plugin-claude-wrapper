@@ -151,14 +151,37 @@ function alive(pid: number): boolean {
   }
 }
 
-function startWatcher(dir: string): "started" | "already-running" | "missing-build" {
+/** Block the (short-lived) setup process for ms without a busy spin. */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Always (re)start: a stale watcher from a previous install keeps its cwd in the
+ * old install checkout, so herdr's post-install cleanup can't delete that dir
+ * ("cleanup deferred: os error 32" on Windows) and the old build keeps running.
+ * Killing it here releases the lock before cleanup and guarantees the freshly
+ * installed build is what runs.
+ */
+function startWatcher(dir: string): "started" | "restarted" | "missing-build" {
   const pidFile = join(dir, "watcher.pid");
   const watcher = join(pluginRoot, "dist", "watcher.js");
   if (!existsSync(watcher)) return "missing-build";
 
+  let replaced = false;
   if (existsSync(pidFile)) {
     const pid = Number(readFileSync(pidFile, "utf8").trim());
-    if (Number.isInteger(pid) && pid > 0 && alive(pid)) return "already-running";
+    if (Number.isInteger(pid) && pid > 0 && alive(pid)) {
+      try {
+        process.kill(pid);
+        replaced = true;
+      } catch {
+        /* already gone */
+      }
+      // Wait for the OS to release the old process's handles on the old dir,
+      // so herdr's cleanup (after build) can remove it. Bounded.
+      for (let i = 0; i < 30 && alive(pid); i++) sleepSync(50);
+    }
   }
 
   mkdirSync(dir, { recursive: true });
@@ -176,7 +199,7 @@ function startWatcher(dir: string): "started" | "already-running" | "missing-bui
       /* best effort */
     }
   }
-  return "started";
+  return replaced ? "restarted" : "started";
 }
 
 // ---- one-time env probe ----------------------------------------------------
@@ -246,8 +269,8 @@ function main(): void {
     `  watcher:   ${
       watcher === "started"
         ? "started"
-        : watcher === "already-running"
-          ? "already running"
+        : watcher === "restarted"
+          ? "restarted (replaced previous)"
           : "NOT started (build missing — run npm run build)"
     }`,
   );
