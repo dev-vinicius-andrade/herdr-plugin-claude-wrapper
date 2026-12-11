@@ -24,17 +24,31 @@ pane and self-heals across herdr restarts.
 
 A `[[startup]]` hook launches a single detached watcher (pidfile-guarded).
 
+### Sessions (0.4.0)
+
+herdr **0.9.5** runs one server **per session**, each with its own socket at
+`<base>/sessions/<name>/herdr.sock`; there is no global `herdr.sock` anymore.
+Each poll the watcher calls `discoverSockets()` — it scans
+`<base>/sessions/*/herdr.sock` (plus an injected `HERDR_SOCKET_PATH`, and a
+legacy single-socket fallback for pre-0.9.5 herdr) — and polls **all** of them.
+So one watcher covers every session, and sessions that start or stop are picked
+up or dropped automatically. The `status` action lists the reachable sessions.
+
+Before 0.4.0 the watcher resolved a single socket once at startup and fell back
+to the (now non-existent) global path on 0.9.5 — `connect ENOENT …\herdr.sock`,
+`server: down`, nothing answered.
+
 ### Platform / transport
 
-The watcher talks to herdr over the socket in `HERDR_SOCKET_PATH`:
+The watcher talks to each herdr socket it discovers:
 
 - **Linux / macOS** — a Unix domain socket; connected by its path directly.
 - **Windows** — herdr (Rust `interprocess`) exposes the socket as a **named pipe
   whose name is the full `.sock` path**, e.g. `\\.\pipe\C:\Users\you\AppData\
-  Roaming\herdr\herdr.sock`. Node can't connect to the `.sock` file directly
-  (`ENOTSOCK`), so `socketEndpoint()` prefixes `\\.\pipe\` on win32. Without this
-  the watcher runs but reports `server: down` and answers nothing (fixed in
-  0.2.2).
+  Roaming\herdr\sessions\my-session\herdr.sock`. Node can't connect to the
+  `.sock` file directly (`ENOTSOCK`), so `socketEndpoint()` prefixes `\\.\pipe\`
+  on win32. Without this the watcher runs but reports `server: down` and answers
+  nothing (fixed in 0.2.2).
 
 ## Install
 
