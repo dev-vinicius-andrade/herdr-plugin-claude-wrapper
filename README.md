@@ -14,7 +14,7 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.2.3)
+## herdr plugin — install (v0.3.0)
 
 If you use **herdr 0.9+**, install straight from GitHub — no clone, no manual build:
 
@@ -22,16 +22,20 @@ If you use **herdr 0.9+**, install straight from GitHub — no clone, no manual 
 herdr plugin install dev-vinicius-andrade/herdr-plugin-claude-wrapper/plugins/herdr-allow-once
 ```
 
-herdr runs the build (`npm ci && npm run build`) on install, and the watcher
-auto-starts on the next herdr session restore. From then on it watches your panes
-and picks "allow once" whenever a Claude agent shows a permission prompt — per your
-rules, seeded from `~/.claude/settings.json`.
+That one command is the whole setup. On install herdr builds the plugin and runs
+a setup step that **binds `prefix+a`** to toggle it, **adds a sidebar badge** so
+you can see it's live, and **starts the watcher** — **enabled by default**. Config
+edits back up `config.toml` first. **Relaunch herdr once** so the keybinding and
+badge load. From then on it watches your panes and picks "allow once" whenever a
+Claude agent shows a permission prompt — per your rules, seeded from
+`~/.claude/settings.json`.
 
 Manage it:
 
 ```bash
 herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.status   # state + recent decisions
-herdr plugin disable dev-vinicius-andrade.herdr-allow-once                # pause
+# prefix+a toggles on/off live; or:
+herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.disable  # pause
 herdr plugin uninstall dev-vinicius-andrade.herdr-allow-once              # remove
 ```
 

@@ -42,11 +42,26 @@ The watcher talks to herdr over the socket in `HERDR_SOCKET_PATH`:
 herdr plugin install dev-vinicius-andrade/herdr-plugin-claude-wrapper/plugins/herdr-allow-once
 ```
 
-herdr runs the `[[build]]` steps (`npm ci`, `npm run build`) on install. Needs
-Node 18+. The watcher auto-starts on the next herdr session restore.
+That one command is the whole setup. herdr runs the `[[build]]` steps on install
+(`npm ci`, `npm run build`, then `node dist/setup.js`; needs Node 18+), and the
+setup step:
 
-Installed mid-session? The `[[startup]]` hook hasn't fired yet, so start the
-watcher without restarting herdr:
+1. **binds `prefix+a`** to the toggle in your `config.toml` (skipped if that key
+   is already bound to something else),
+2. **adds the `$allow_once` sidebar badge** row (delete the row to hide it),
+3. **starts the watcher** — using the node from your install shell, so it works
+   even under fnm/nvm where the server can't find node (see below).
+
+It's **enabled by default** (no enable step — the watcher answers unless paused),
+and every `config.toml` edit is idempotent and backs up to `config.toml.bak-<ts>`
+first. **Relaunch herdr once** (or `prefix + shift + r`) so the new keybinding and
+sidebar badge load.
+
+Re-run setup any time (e.g. after a `herdr plugin link` dev install, which skips
+build): `herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.setup`.
+
+The watcher also re-launches itself on every herdr **server** start via a
+`[[startup]]` hook. Other watcher controls:
 
 ```bash
 herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.start    # idempotent
@@ -55,19 +70,22 @@ herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.restart  # afte
 
 ### Windows + fnm / nvm (unstable node PATH)
 
-herdr's **server** spawns the `[[startup]]` hook and any plugin **pane** with
-`node` resolved from the *server's* environment. Per-shell version managers put
-node on a PATH that only exists inside an activated shell — **fnm** uses
-`%LOCALAPPDATA%\fnm_multishells\<pid>_<ts>\node.exe` — so the server can't find
-`node`. Symptoms: auto-start never runs (badge absent after a restart) and
-`herdr plugin pane open … panel` fails with
+**Install-time setup is unaffected** — it runs in your install shell, so under
+fnm/nvm the watcher starts and the badge shows right after `herdr plugin install`.
+
+The catch is only **later**: herdr's **server** spawns the `[[startup]]` hook and
+any plugin **pane** with `node` resolved from the *server's* environment. Per-shell
+version managers put node on a PATH that only exists inside an activated shell —
+**fnm** uses `%LOCALAPPDATA%\fnm_multishells\<pid>_<ts>\node.exe` — so the server
+can't find `node`. Symptoms: after a full herdr **server restart**, auto-start
+doesn't re-run (badge goes absent) and `herdr plugin pane open … panel` fails with
 `CreateProcessW … cannot find the file`. (Actions still work — they inherit your
 shell's PATH.)
 
 Pick one:
 
-- **Simplest:** just run `…start` from a shell where `node` works (fnm-activated),
-  after each herdr restart. The sidebar badge then shows `● on`.
+- **Simplest:** after a server restart, run `…restart` (or `…start`) from a shell
+  where `node` works (fnm-activated). The sidebar badge then shows `● on`.
 
 - **Auto-start + panel: put a stable node on the server's PATH.** fnm keeps a
   stable, version-independent node under its `aliases\default` (it repoints when
@@ -152,14 +170,16 @@ herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.disable
 
 While OFF the watcher keeps running and logging (as `paused`) but sends no keys.
 
-Bind a key in your herdr `config.toml` to toggle it fast:
+**Install already binds `prefix+a`** to the toggle (herdr prefix, default
+`ctrl+b`, then `a`). To use a different key, edit the block setup added to your
+`config.toml`:
 
 ```toml
 [[keys.command]]
 key = "prefix+a"                 # herdr prefix + a
 type = "plugin_action"
 command = "dev-vinicius-andrade.herdr-allow-once.toggle"
-description = "allow-once on/off"
+description = "toggle herdr-allow-once"
 ```
 
 ## Is it active? (sidebar badge)
@@ -169,14 +189,17 @@ without opening anything — so you know it's live before you start Claude. It's
 pushed over the socket (no pane/process spawn), so it works even where the panel
 below can't launch.
 
-Add the `$allow_once` token to your spaces rows in `config.toml`:
+**Install adds this automatically.** The row setup writes to your `config.toml`:
 
 ```toml
 [ui.sidebar.spaces]
 rows = [["state_icon", "workspace", { token = "$allow_once", fg = "#a6e3a1" }], ["branch", "git_status"]]
 ```
 
-Then `herdr server reload-config`. Each workspace shows:
+To **hide** the badge, delete that row (or the `$allow_once` token from it). If you
+already had a custom `[ui.sidebar.spaces]`, setup leaves it alone and tells you to
+add the token yourself. After any sidebar change, relaunch herdr (or
+`prefix + shift + r`). Each workspace shows:
 
 - `● on` — active (adds `✓N` once it has answered N prompts)
 - `○ off` — paused (`disable`/`toggle`)

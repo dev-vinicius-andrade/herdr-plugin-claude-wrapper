@@ -14,9 +14,9 @@ command = ["npm", "ci"]
 command = ["npm", "run", "build"]
 
 # Install-time setup: patches config.toml (prefix+a toggle keybinding + the
-# $allow_once sidebar badge row, unless opted out) and starts the watcher.
-# Runs in the invoking shell env, where node is on PATH even under fnm/nvm.
-# Opt out of the badge: set HERDR_ALLOW_ONCE_NO_BADGE=1 before install.
+# $allow_once sidebar badge row) and starts the watcher. Runs in the invoking
+# shell env, where node is on PATH even under fnm/nvm. To hide the badge,
+# delete the [ui.sidebar.spaces] row setup adds; the user owns config.toml.
 [[build]]
 command = ["node", "dist/setup.js"]
 

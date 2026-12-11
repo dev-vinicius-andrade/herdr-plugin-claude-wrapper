@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
  *
  * It does the config wiring herdr has no manifest hook for:
  *   1. binds the toggle to `prefix+a` in the user's config.toml,
- *   2. adds the `$allow_once` sidebar badge row (unless opted out),
+ *   2. adds the `$allow_once` sidebar badge row (delete the row to hide it),
  * then starts the watcher immediately. Enable-by-default is already the
  * watcher's behaviour (state.ts: no `disabled` flag == on), so there is no
  * enable step.
@@ -63,7 +63,7 @@ interface PatchResult {
   backup: string | null;
   changed: boolean;
   keybinding: "added" | "already-ours" | "key-taken";
-  badge: "added" | "already-present" | "skipped-opt-out" | "needs-manual";
+  badge: "added" | "already-present" | "needs-manual";
 }
 
 const KEYBINDING_BLOCK = `
@@ -75,19 +75,14 @@ description = "toggle herdr-allow-once"
 `;
 
 const SIDEBAR_BLOCK = `
+# herdr-allow-once badge. Delete this [ui.sidebar.spaces] block (or just the
+# $${INDICATOR_TOKEN} token) to hide the on/off badge from the sidebar.
 [ui.sidebar.spaces]
 rows = [
     ["state_icon", "workspace", { token = "$${INDICATOR_TOKEN}", fg = "#a6e3a1" }],
     ["branch", "git_status"],
 ]
 `;
-
-function badgeOptOut(): boolean {
-  return (
-    process.env.HERDR_ALLOW_ONCE_NO_BADGE === "1" ||
-    process.env.HERDR_ALLOW_ONCE_NO_INDICATOR === "1"
-  );
-}
 
 /** True if the file already binds something to `prefix+a` (ours or not). */
 function keyAlreadyUsed(text: string): boolean {
@@ -111,11 +106,9 @@ function patchConfig(): PatchResult {
     keybinding = "added";
   }
 
-  // --- sidebar badge ---
+  // --- sidebar badge --- (enabled by default; user deletes the row to hide it)
   let badge: PatchResult["badge"];
-  if (badgeOptOut()) {
-    badge = "skipped-opt-out";
-  } else if (text.includes(`$${INDICATOR_TOKEN}`)) {
+  if (text.includes(`$${INDICATOR_TOKEN}`)) {
     badge = "already-present";
   } else if (!/\[ui\.sidebar\.spaces\]/.test(text)) {
     text = ensureTrailingBlank(text) + SIDEBAR_BLOCK.trimStart() + "\n";
@@ -242,13 +235,11 @@ function main(): void {
   out.push(
     `  badge:     ${
       patch.badge === "added"
-        ? "added ($" + INDICATOR_TOKEN + " sidebar row)"
+        ? "added ($" + INDICATOR_TOKEN + " sidebar row; delete the row to hide)"
         : patch.badge === "already-present"
           ? "already present"
-          : patch.badge === "skipped-opt-out"
-            ? "skipped (opt-out)"
-            : "add manually — you have a custom [ui.sidebar.spaces]; put " +
-              `{ token = "$${INDICATOR_TOKEN}", fg = "#a6e3a1" } in a row`
+          : "add manually — you have a custom [ui.sidebar.spaces]; put " +
+            `{ token = "$${INDICATOR_TOKEN}", fg = "#a6e3a1" } in a row`
     }`,
   );
   out.push(
