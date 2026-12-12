@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# envmgr: the PARENT. Runs its own herdr server (session "parent"), reads the
-# config-server inventory, waits for the child's shared socket, links the LOCAL
-# plugin, and starts the single watcher. The watcher's discoverSockets() sees
-# BOTH sessions/parent (local) and sessions/user (child, via shared volume), so
-# one watcher covers both "machines".
+# envmgr: the PARENT. Runs its own herdr server (session "parent"), then fetches
+# the host inventory from the REAL config-server over HTTP and REGISTERS each
+# child it declares: for every child it waits for that child's session socket
+# (shared in over the child_sock volume) and records it in registered.json. The
+# single watcher then covers the parent session plus every registered child
+# session — the child set comes from config-server, not from a hardcoded list.
 set -euo pipefail
 export XDG_CONFIG_HOME=/root/.config
 STATE=/root/state
 CONF=/root/pconf
 PLUGIN=/opt/plugin
 PARENT_SOCK=/root/.config/herdr/sessions/parent/herdr.sock
-CHILD_SOCK=/root/.config/herdr/sessions/user/herdr.sock
+CS_URL="${CONFIG_SERVER_URL:?CONFIG_SERVER_URL must be set}"
+CS_APP="${CONFIG_APP:?CONFIG_APP must be set}"
+CS_ENV="${CONFIG_ENV:?CONFIG_ENV must be set}"
+INV_URL="$CS_URL/config/$CS_APP/$CS_ENV?format=json"
 
 mkdir -p "$STATE" "$CONF" /root/.config/herdr/sessions/parent
 cp /opt/e2e/config.json "$CONF/config.json"
@@ -21,18 +25,22 @@ for _ in $(seq 1 60); do [ -S "$PARENT_SOCK" ] && break; sleep 0.25; done
 [ -S "$PARENT_SOCK" ] || { echo "envmgr: parent server FAILED"; cat /root/parent-server.log; exit 1; }
 echo "envmgr: parent server up"
 
-echo "envmgr: reading inventory from config-server"
-for _ in $(seq 1 60); do [ -f /inventory/hosts.json ] && break; sleep 0.25; done
-if [ -f /inventory/hosts.json ]; then
-  cat /inventory/hosts.json
-else
-  echo "envmgr: WARNING inventory not found (config-server down?)"
-fi
+echo "envmgr: waiting for config-server ($CS_URL/health)"
+for _ in $(seq 1 120); do
+  curl -fsS -o /dev/null "$CS_URL/health" 2>/dev/null && break
+  sleep 0.5
+done
+curl -fsS -o /dev/null "$CS_URL/health" 2>/dev/null || { echo "envmgr: config-server never became healthy"; exit 1; }
 
-echo "envmgr: waiting for child socket (shared volume) $CHILD_SOCK"
-for _ in $(seq 1 120); do [ -S "$CHILD_SOCK" ] && break; sleep 0.25; done
-[ -S "$CHILD_SOCK" ] || { echo "envmgr: child socket not visible"; exit 1; }
-echo "envmgr: child socket visible -> one watcher will cover parent + user"
+echo "envmgr: fetching inventory from config-server ($INV_URL)"
+INV=$(curl -fsS "$INV_URL") || { echo "envmgr: inventory fetch failed"; exit 1; }
+printf '%s\n' "$INV"
+
+# Register every child the inventory declares: wait for its socket, record it.
+# This is the parent<-config-manager host handoff, modelled over shared sockets.
+# register-children.js reads the inventory on stdin and writes registered.json.
+echo "envmgr: registering children from config-server inventory"
+printf '%s' "$INV" | HERDR_PLUGIN_STATE_DIR="$STATE" node /opt/e2e/register-children.js
 
 echo "envmgr: linking LOCAL plugin"
 herdr --session parent plugin link "$PLUGIN" >/root/plugin-link.log 2>&1 || true

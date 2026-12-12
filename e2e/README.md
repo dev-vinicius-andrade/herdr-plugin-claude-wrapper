@@ -22,10 +22,18 @@ tears everything down. Exit code is non-zero on any failed assertion.
 ## Topology
 
 ```
-config-server ──(inventory vol)──▶ envmgr ──(child-sock vol)──▶ user-machine
-  config-manager stub              herdr PARENT + plugin         herdr CHILD
-  (host inventory)                 + the ONE watcher             (panes run here)
+config-server ──(HTTP GET /config)──▶ envmgr ──(child-sock vol)──▶ user-machine
+  REAL config.andradev.io             herdr PARENT + plugin        herdr CHILD
+  serves host inventory               + the ONE watcher            (panes run here)
 ```
+
+`config-server` is the **real** config-manager (`ghcr.io/andradev-io/config-server-api-demo`)
+run in Development mode (no OIDC) on port 7777, serving the host inventory as the app
+`herdr-fleet` (`GET /config/herdr-fleet/e2e?format=json`). Both `envmgr` and the child
+fetch it over HTTP: the child learns which herdr session to serve, and `envmgr` registers
+each declared child (waiting for its socket) before the watcher covers it — the child set
+is driven by config-server, never hardcoded. See [`FINDINGS.md`](FINDINGS.md) §3 for the
+no-auth/port details and why the config is baked into a thin image rather than bind-mounted.
 
 The single watcher in `envmgr` covers the parent session **and** the child's session
 because the child's session-socket dir is shared in over a named volume. See

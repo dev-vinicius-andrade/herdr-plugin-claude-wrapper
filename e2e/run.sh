@@ -107,11 +107,44 @@ if ! "${C[@]}" up -d --build; then
   echo "FATAL: compose up failed"; exit 1
 fi
 
-step "Wait for envmgr watcher + both sessions (parent, user)"
+step "Wait for envmgr to register children from config-server"
+REG=""
+for _ in $(seq 1 120); do
+  REG=$(cexec cat /root/state/registered.json 2>/dev/null || true)
+  printf '%s' "$REG" | grep -q '"session"' && break
+  sleep 1
+done
+CHILD_SESSION=$(printf '%s' "$REG" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).children[0].session)}catch(e){process.stdout.write("")}})' 2>/dev/null)
+if [ -z "$CHILD_SESSION" ]; then
+  echo "FATAL: envmgr never registered a child from config-server. Diagnostics:"
+  cexec cat /root/state/registered.json 2>/dev/null | tail -20
+  cexec cat /root/parent-server.log 2>/dev/null | tail -20
+  exit 1
+fi
+echo "config-server inventory -> envmgr registered child session '$CHILD_SESSION'"
+
+# The registered set must equal what config-server actually serves (prove envmgr
+# consumed the live inventory, not a baked-in list).
+step "Registered children match config-server inventory"
+# The config-server coordinates live in envmgr's environment (compose), not this
+# host shell; expand them INSIDE the container so set -u here doesn't trip.
+INV=$(cexec sh -c 'curl -fsS "$CONFIG_SERVER_URL/config/$CONFIG_APP/$CONFIG_ENV?format=json"' 2>/dev/null || true)
+match=$(node -e '
+  const reg=JSON.parse(process.argv[1]||"{}"), inv=JSON.parse(process.argv[2]||"{}");
+  const norm=a=>(a||[]).map(c=>c.name+":"+c.session).sort().join(",");
+  process.stdout.write(norm(reg.children)===norm(inv.children)&&(inv.children||[]).length>0?"yes":"no");
+' "$REG" "$INV" 2>/dev/null)
+if [ "$match" = yes ]; then
+  ok "envmgr registered exactly config-server's children ($(printf '%s' "$INV" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).children.map(c=>c.name+"->"+c.session).join(", "))}catch(e){console.log("?")}})'))"
+else
+  bad "registered children != config-server inventory; registered=$REG inventory=$INV"
+fi
+
+step "Wait for watcher to see both sessions (parent, $CHILD_SESSION)"
 ready=0
 for _ in $(seq 1 120); do
   rt=$(cexec cat /root/state/runtime.json 2>/dev/null || true)
-  if printf '%s' "$rt" | grep -q '"parent"' && printf '%s' "$rt" | grep -q '"user"'; then
+  if printf '%s' "$rt" | grep -q '"parent"' && printf '%s' "$rt" | grep -q "\"$CHILD_SESSION\""; then
     ready=1; break
   fi
   sleep 1
@@ -131,22 +164,25 @@ echo "status answered (before): ${ANSWERED_BEFORE:-?}"
 
 # ---------------------------------------------------------------------------
 # Scenario table:  session  scenario  expect  optnum
+#   session: "parent" is literal; "CHILD" is resolved to the session config-server
+#            assigned the child (so the child set is never hardcoded here).
 #   expect: allow|deny|skip|left ; optnum: option the watcher should send (sent cases)
 SCENARIOS="
 parent bash-allow      allow 1
 parent edit-ask        skip  -
 parent bash-unmatched  skip  -
 parent decision-marked left  -
-user   ps-allow        allow 1
-user   edit-allow      allow 1
-user   bash-deny       deny  3
-user   decision-unmarked left -
+CHILD  ps-allow        allow 1
+CHILD  edit-allow      allow 1
+CHILD  bash-deny       deny  3
+CHILD  decision-unmarked left -
 "
 
 step "Seed scenarios"
 SEEDFILE=$(mktemp)
 printf '%s\n' "$SCENARIOS" | while read -r sess scen expect opt; do
   [ -n "${sess:-}" ] || continue
+  [ "$sess" = CHILD ] && sess="$CHILD_SESSION"
   pane=$(cexec bash /opt/e2e/seed.sh "$sess" "$scen" 2>/dev/null)
   echo "$sess $scen $expect $opt $pane" >> "$SEEDFILE"
   echo "  seeded $sess/$scen -> pane $pane"
@@ -205,10 +241,10 @@ done < "$SEEDFILE"
 
 step "Cross-machine coverage (one watcher, both hosts)"
 if printf '%s' "$LOG" | grep -q '"event":"sent","session":"parent"' \
-   && printf '%s' "$LOG" | grep -q '"event":"sent","session":"user"'; then
-  ok "single watcher answered prompts on BOTH parent and user (child)"
+   && printf '%s' "$LOG" | grep -q "\"event\":\"sent\",\"session\":\"$CHILD_SESSION\""; then
+  ok "single watcher answered prompts on BOTH parent and child ($CHILD_SESSION)"
 else
-  bad "watcher did not answer on both parent and user"
+  bad "watcher did not answer on both parent and child ($CHILD_SESSION)"
 fi
 
 step "status answered count incremented"

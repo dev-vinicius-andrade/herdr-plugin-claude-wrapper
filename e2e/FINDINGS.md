@@ -116,15 +116,45 @@ untouched** — and are structured so they can be flipped to assert a sent answe
 `acceptRecommended`-capable build lands. This is a real gap vs. the brief, reported, not
 patched.
 
-## config-server definition (per the user, via the parent session)
+## config-server integration (the REAL config.andradev.io)
 
-`config-server` stands in for the user's real **config-manager** (`config.andradev.io`): the
-host-inventory source of truth that sits **upstream** of `envmgr`. The parent `envmgr`
-reads which hosts to use from it and registers/pushes them as child machines. It is **not**
-in the plugin's decision path — the watcher never reads it. The user **confirmed** this
-inventory-provider-upstream shape is the real flow, so the harness models it with a
-**lightweight stub** (the real config-manager repo is separate and not needed here):
-config-server writes a `hosts.json` inventory to a shared volume naming the child host;
-envmgr reads it before covering the child. The stub stands in for config.andradev.io
-itself; wiring the actual config-manager service is optional and not required for the
-plugin e2e.
+`config-server` is the user's actual **config-manager** (`config.andradev.io`,
+`github.com/andradev-io/config-server`): a .NET config server that serves one merged
+config per app/environment over HTTP (`GET /config/<app>/<env>?format=json|yaml|env`). It
+is the host-inventory source of truth **upstream** of `envmgr`, and is **not** in the
+plugin's decision path — the watcher never reads it.
+
+The harness runs the **real published image** `ghcr.io/andradev-io/config-server-api-demo`.
+Only the demo images are published (`-api-demo`, `-web`, `-demo-idp`); the demo image is the
+regular API plus a baked seed. We run it as a plain config server, **no OIDC**:
+
+- `ASPNETCORE_ENVIRONMENT=Development` → no authentication, GETs are anonymous (verified).
+  The full prod deployment is Production + OIDC behind the `-web` nginx with `-demo-idp`,
+  but that OIDC/web stack is not needed to serve config in Development mode.
+- `ConfigSource__Path=/config` points at a config dir baked into a thin image
+  (`e2e/Dockerfile.configsrv`) holding app `herdr-fleet` with `default.yaml` (the inventory)
+  + `e2e.json` (the env override — the API returns 404 unless BOTH a default and an override
+  for the env exist). We bake rather than bind-mount because compose may target a remote
+  podman engine that cannot see the host filesystem.
+- **Port 7777**, not the image default 8080: under this podman/WSL netns the app
+  double-binds and fails with `address already in use` on both 8080 and 5000 (a fresh,
+  isolated container still clashes; port 7777 binds cleanly). So the entrypoint does
+  `unset ASPNETCORE_HTTP_PORTS; export ASPNETCORE_URLS=http://0.0.0.0:7777`.
+
+The inventory is a normal config value:
+
+```yaml
+# herdr-fleet/default.yaml
+children:
+  - name: user-machine
+    session: user
+```
+
+Both `envmgr` and the child **consume it over HTTP** (`curl` + `node` JSON parse): the
+child (keyed by its `$E2E_HOST`) learns which herdr session to serve; `envmgr` learns which
+children to cover, waits for each declared child's session socket, and writes
+`registered.json`. `run.sh` reads the child session from `registered.json` (never hardcoded)
+and asserts the registered set equals what config-server actually serves. The one static
+coupling that remains is the `child_sock` volume mount path in compose
+(`sessions/user`), which must match the session name the inventory assigns — documented in
+compose.yaml.

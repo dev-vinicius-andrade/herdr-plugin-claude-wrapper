@@ -1,0 +1,7 @@
+# config-server for the e2e: the REAL published image plus the host-inventory
+# config files baked in at /config. We bake instead of bind-mounting because
+# compose may be talking to a remote podman engine (e.g. over ssh on Windows)
+# that cannot see the host's filesystem — the same reason the rest of the
+# harness uses named volumes. Build context = repo root (set in compose.yaml).
+FROM ghcr.io/andradev-io/config-server-api-demo:latest
+COPY e2e/fixtures/config-manager /config
