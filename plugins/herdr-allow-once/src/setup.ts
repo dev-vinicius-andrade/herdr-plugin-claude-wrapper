@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { STARTER_CONFIG } from "./config.js";
 
 /**
  * Install-time setup. Runs as the last `[[build]]` step (so it executes in the
@@ -51,6 +52,12 @@ function stateDir(): string {
       ? join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "herdr")
       : join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "herdr");
   return join(base, "plugins", PLUGIN_ID);
+}
+
+/** Where loadConfig() looks for config.json. Prefer herdr's own env. */
+function configDir(): string {
+  if (process.env.HERDR_PLUGIN_CONFIG_DIR) return process.env.HERDR_PLUGIN_CONFIG_DIR;
+  return join(herdrBaseDir(), "plugins", "config", PLUGIN_ID);
 }
 
 const pluginRoot = process.env.HERDR_PLUGIN_ROOT ?? process.cwd();
@@ -138,6 +145,17 @@ function ensureTrailingBlank(text: string): string {
   if (text.endsWith("\n\n")) return text;
   if (text.endsWith("\n")) return text + "\n";
   return text + "\n\n";
+}
+
+// ---- rules scaffold --------------------------------------------------------
+
+/** Write a commented-by-example starter config.json if the user has none. */
+function scaffoldConfig(): { path: string; wrote: boolean } {
+  const path = join(configDir(), "config.json");
+  if (existsSync(path)) return { path, wrote: false };
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(STARTER_CONFIG, null, 2) + "\n");
+  return { path, wrote: true };
 }
 
 // ---- watcher start ---------------------------------------------------------
@@ -244,8 +262,9 @@ function writeProbe(dir: string, extra: Record<string, unknown>): void {
 function main(): void {
   const dir = stateDir();
   const patch = patchConfig();
+  const rules = scaffoldConfig();
   const watcher = startWatcher(dir);
-  writeProbe(dir, { patch, watcher });
+  writeProbe(dir, { patch, rules, watcher });
 
   const out: string[] = ["herdr-allow-once: setup"];
   out.push(`  config:    ${patch.path}${patch.existed ? "" : " (created)"}`);
@@ -267,6 +286,11 @@ function main(): void {
           ? "already present"
           : "add manually — you have a custom [ui.sidebar.spaces]; put " +
             `{ token = "$${INDICATOR_TOKEN}", fg = "#a6e3a1" } in a row`
+    }`,
+  );
+  out.push(
+    `  rules:     ${
+      rules.wrote ? `starter config written — edit ${rules.path}` : `${rules.path} (kept)`
     }`,
   );
   out.push(

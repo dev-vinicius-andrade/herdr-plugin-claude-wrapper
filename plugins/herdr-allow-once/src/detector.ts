@@ -26,9 +26,18 @@ export interface DetectedPrompt {
   allowOnceNum: number | null;
   /** option number that means "no / reject" */
   denyNum: number | null;
+  /**
+   * The option the TUI marks as the default / recommended choice: the `❯` caret
+   * (which collapses to `>` against the question on ANSI strip), or a literal
+   * `(recommended)` / `(default)` tag. null when nothing is marked — the signal
+   * the watcher uses to decline to guess.
+   */
+  recommendedNum: number | null;
 }
 
 const QUESTION = /Do you (?:want to|trust)/i;
+/** A caret-marked numbered option: strong "interactive selector" signal. */
+const SELECTOR = /[❯›»▶]\s*\d+\.\s/;
 // Trailing hint strip for the last option.
 const HINT = /\s{2,}|·|•|\btab to\b|\besc to\b|\bctrl\+x\b|[\r\n;]/i;
 
@@ -71,6 +80,20 @@ function pickDeny(opts: PromptOption[]): number | null {
   return no ? no.num : null;
 }
 
+/**
+ * The option the TUI pre-selects / recommends. The `❯` caret sits on the default
+ * option's line; when the render collapses it lands as `>` right before the
+ * number (e.g. `…proceed?> 1. Yes`). Also honour a literal `(recommended)` /
+ * `(default)` tag some TUIs print. null == nothing marked.
+ */
+function pickRecommended(t: string): number | null {
+  const caret = t.match(/(?:[❯›»▶]|(?:^|[\s?])>)\s*(\d+)\.\s/m);
+  if (caret) return Number(caret[1]);
+  const tagged = t.match(/(\d+)\.[^\n]*?\((?:recommended|default)\)/i);
+  if (tagged) return Number(tagged[1]);
+  return null;
+}
+
 function normalizeTool(raw: string): string {
   if (/powershell/i.test(raw)) return "PowerShell";
   if (/zsh|sh|shell/i.test(raw) && !/bash/i.test(raw)) return "Bash";
@@ -108,8 +131,15 @@ function classify(tail: string): { kind: PromptKind; event: ToolEvent | null } {
 
   // "Do you want to proceed?" == tool/command confirmation.
   const toolM = region.match(/\b(Bash|PowerShell|Shell|Zsh)\b\s*command/i);
-  const tool = toolM ? normalizeTool(toolM[1] ?? "") : "Bash";
-  return { kind: "tool", event: { tool, argument: extractCommand(region) } };
+  if (qIdx >= 0 || toolM) {
+    const tool = toolM ? normalizeTool(toolM[1] ?? "") : "Bash";
+    return { kind: "tool", event: { tool, argument: extractCommand(region) } };
+  }
+
+  // Detected via a bare caret selector (no recognised question/tool wording):
+  // some other multi-choice prompt. Don't fabricate a tool event — leave it for
+  // the opt-in "accept recommended" path, which needs no rule match.
+  return { kind: "other", event: null };
 }
 
 export class PromptDetector {
@@ -133,13 +163,17 @@ export class PromptDetector {
 
   private inspect(): DetectedPrompt | null {
     const t = this.tail;
-    const looksLikePrompt = QUESTION.test(t) || this.extra.some((r) => r.test(t));
+    const looksLikePrompt = QUESTION.test(t) || SELECTOR.test(t) || this.extra.some((r) => r.test(t));
     if (!looksLikePrompt) return null;
 
     const options = parseOptions(t);
     const allowOnceNum = pickAllowOnce(options);
     const denyNum = pickDeny(options);
-    if (allowOnceNum === null && denyNum === null) return null;
+    const recommendedNum = pickRecommended(t);
+    // Need at least one actionable option: a Yes/No to auto-answer, or a marked
+    // default for the opt-in "accept recommended" path. Otherwise it's not a
+    // prompt we can act on.
+    if (allowOnceNum === null && denyNum === null && recommendedNum === null) return null;
 
     const { kind, event } = classify(t);
 
@@ -149,8 +183,12 @@ export class PromptDetector {
     const qMatch = t.match(QUESTION);
     const question = qMatch ? qMatch[0] : "";
     const optSig = options.map((o) => `${o.num}:${o.text}`).join("|");
-    const signature = (question + "##" + optSig + "##" + (event?.argument ?? "")).replace(/\s+/g, " ").trim();
+    const signature = (
+      question + "##" + optSig + "##r" + (recommendedNum ?? "") + "##" + (event?.argument ?? "")
+    )
+      .replace(/\s+/g, " ")
+      .trim();
 
-    return { kind, event, signature, options, allowOnceNum, denyNum };
+    return { kind, event, signature, options, allowOnceNum, denyNum, recommendedNum };
   }
 }

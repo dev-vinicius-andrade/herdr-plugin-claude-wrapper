@@ -138,7 +138,8 @@ To start the watcher without waiting for a session restore:
 ## Config
 
 Lives in `herdr plugin config-dir dev-vinicius-andrade.herdr-allow-once` as
-`config.json`:
+`config.json`. **Install scaffolds a starter file** (with an inline `_help`) if
+you have none, so the rules are there to edit instead of hidden:
 
 ```jsonc
 {
@@ -151,6 +152,7 @@ Lives in `herdr plugin config-dir dev-vinicius-andrade.herdr-allow-once` as
   "defaultDecision": "allow",     // unmatched prompt -> allow once
   "promptKinds": ["tool", "edit"],// also: "trust", "other"
   "approveUnparseable": false,
+  "acceptRecommended": false,     // opt-in: accept the TUI's marked default (below)
   "socketPath": null,
   "dryRun": false,
   "logFile": null,
@@ -159,8 +161,51 @@ Lives in `herdr plugin config-dir dev-vinicius-andrade.herdr-allow-once` as
 }
 ```
 
+### Rules
+
+A rule is `"Tool"` or `"Tool(glob)"`; the glob's only special char is `*` (any
+run of chars, `/` included). The pattern is tested against the **command line**
+(Bash/PowerShell) or the **file path** (Edit/Write/Read). Precedence, like Claude
+Code: **deny > ask > allow > `defaultDecision`**. Examples:
+
+```jsonc
+{
+  "defaultDecision": "allow",           // or "ask" for whitelist mode
+  "allow": ["Bash(git *)", "Edit(*.md)"],
+  "ask":   ["Edit(*.env)", "Bash(rm *)"],
+  "deny":  ["Bash(rm -rf /*)"]
+}
+```
+
+### Recommended-option fallback (0.5.0)
+
+Some prompts aren't Yes/No — a multi-choice decision with options the Yes/No path
+can't answer. With `acceptRecommended: true`, when the TUI **marks a default**
+(the `❯` caret, or a literal `(recommended)` / `(default)` tag) the watcher sends
+that option. When **nothing is marked it declines** and leaves the prompt to you —
+it never guesses. Off by default. `deny`/`ask` rules still gate it where the
+prompt parses into a tool event; for an unparseable multi-choice there's no rule
+to apply, so this is "trust the TUI's default" — opt in deliberately.
+
 Env quick-toggles: `HERDR_ALLOW_ONCE_DRYRUN=1`, `HERDR_ALLOW_ONCE_DISABLE=1`,
-`HERDR_ALLOW_ONCE_DEFAULT=ask`, `HERDR_ALLOW_ONCE_POLL_MS=600`.
+`HERDR_ALLOW_ONCE_DEFAULT=ask`, `HERDR_ALLOW_ONCE_RECOMMENDED=1`,
+`HERDR_ALLOW_ONCE_POLL_MS=600`.
+
+### Edit the rules from the TUI (0.6.0)
+
+Open the rules in your editor in a herdr split pane — no hunting for the file:
+
+```bash
+herdr plugin pane open --plugin dev-vinicius-andrade.herdr-allow-once --entrypoint config
+```
+
+It creates the starter `config.json` if you have none, then opens it in `$VISUAL`
+/ `$EDITOR` (falls back to `vi`, or `notepad` on Windows — set `$EDITOR` for
+anything else). **Edits apply live:** the watcher re-reads `config.json` when its
+mtime changes (checked each poll) and logs a `config_reloaded` event, so new
+rules take effect within a second — no restart. (Bind it to a key by adding a
+`[[keys.command]]` block for this entrypoint if your herdr build supports opening
+plugin panes from a keybinding.)
 
 ## Safety
 
