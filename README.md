@@ -14,7 +14,7 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.5.0)
+## herdr plugin — install (v0.7.0)
 
 If you use **herdr 0.9+**, install straight from GitHub — no clone, no manual build:
 
@@ -40,12 +40,22 @@ herdr plugin update dev-vinicius-andrade.herdr-allow-once --yes           # pull
 herdr plugin uninstall dev-vinicius-andrade.herdr-allow-once              # remove
 ```
 
-On **herdr 0.9.5+?** Update to **0.4.0** — 0.9.5 runs one server per session (each
-with its own socket, no global `herdr.sock`), which broke the old single-socket
-watcher (`connect ENOENT …\herdr.sock`, auto-accept and badge dead). 0.4.0's
-watcher discovers and polls every `sessions/<name>/herdr.sock`, so one watcher
-covers all sessions and self-tracks sessions as they start or stop. (0.3.2 also
-fixed a Windows install-cleanup lock, `Plugin cleanup deferred: … os error 32`.)
+Rules live in the plugin's `config.json` (install scaffolds a starter): allow /
+deny / ask patterns in Claude-Code syntax (`Bash(git *)`, `Edit(*.md)`),
+precedence deny > ask > allow > `defaultDecision`. Opt-in `acceptRecommended`
+accepts the option a non-Yes/No prompt marks as default (and declines when none
+is marked). Edit them from the TUI — `herdr plugin pane open … --entrypoint
+config` opens the rules in `$EDITOR`, and the watcher hot-reloads on save (no
+restart). See
+**[`plugins/herdr-allow-once/README.md`](plugins/herdr-allow-once/README.md)**.
+
+On **herdr 0.9.5+?** Update to **0.4.0+** — 0.9.5 runs one server per session
+(each with its own socket, no global `herdr.sock`), which broke the old
+single-socket watcher (`connect ENOENT …\herdr.sock`, auto-accept and badge
+dead). 0.4.0's watcher discovers and polls every `sessions/<name>/herdr.sock`, so
+one watcher covers all sessions and self-tracks them as they start or stop.
+(0.3.2 also fixed a Windows install-cleanup lock, `Plugin cleanup deferred: …
+os error 32`.)
 
 Full plugin docs — config, local dev (`herdr plugin link`), safety:
 **[`plugins/herdr-allow-once/README.md`](plugins/herdr-allow-once/README.md)**.

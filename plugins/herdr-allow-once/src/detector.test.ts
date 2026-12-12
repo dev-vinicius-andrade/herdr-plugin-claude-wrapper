@@ -71,3 +71,42 @@ test("signature stable across repeated feeds", () => {
   const b = d.feed("");
   assert.equal(a!.signature, b!.signature);
 });
+
+test("recommendedNum = caret-marked default on a Yes/No prompt", () => {
+  const p = new PromptDetector().feed(BASH_LINES)!;
+  assert.equal(p.recommendedNum, 1); // ❯ sits on "1. Yes"
+});
+
+test("recommendedNum from collapsed '> N.' caret", () => {
+  const p = new PromptDetector().feed(REAL_COLLAPSED)!;
+  assert.equal(p.recommendedNum, 1); // "?> 1. Yes"
+});
+
+// A multi-choice decision prompt that is NOT Yes/No; the TUI pre-selects one.
+const DECISION =
+  `How should the conflict be resolved?\r\n` +
+  `  1. Keep mine\r\n❯ 2. Keep theirs\r\n  3. Merge both`;
+
+test("detects a caret selector with no Yes/No; marks recommended", () => {
+  const p = new PromptDetector().feed(DECISION);
+  assert.ok(p, "selector detected");
+  assert.equal(p!.kind, "other");
+  assert.equal(p!.event, null);
+  assert.equal(p!.allowOnceNum, null);
+  assert.equal(p!.denyNum, null);
+  assert.equal(p!.recommendedNum, 2);
+});
+
+test("recommendedNum from literal (recommended) tag", () => {
+  const p = new PromptDetector().feed(
+    `Do you want to proceed?\r\n  1. No\r\n  2. Yes (recommended)`,
+  )!;
+  assert.equal(p.recommendedNum, 2);
+});
+
+test("no recommended marker -> recommendedNum null", () => {
+  const p = new PromptDetector().feed(
+    `Do you want to proceed?  1. Yes   2. Yes, allow all   3. No`,
+  )!;
+  assert.equal(p.recommendedNum, null);
+});

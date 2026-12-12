@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig } from "./config.js";
+import { loadConfig, configFilePath, fileMtimeMs } from "./config.js";
 import { PromptDetector } from "./detector.js";
 import { resolve as resolvePrompt } from "./approver.js";
 import { discoverSockets, sessionLabel, api } from "./herdr.js";
@@ -20,11 +20,12 @@ const POLL_MS = Number(process.env.HERDR_ALLOW_ONCE_POLL_MS) || 600;
  * self-heal across herdr restarts.
  */
 function main(): void {
-  const loaded = loadConfig();
-  const { config } = loaded;
+  // Mutable so the watcher can hot-reload config.json edits (see reloadConfig).
+  let loaded = loadConfig();
+  let configMtime = fileMtimeMs(configFilePath());
 
   const logPath =
-    config.logFile ??
+    loaded.config.logFile ??
     (process.env.HERDR_PLUGIN_STATE_DIR
       ? join(process.env.HERDR_PLUGIN_STATE_DIR, "herdr-allow-once.log")
       : null);
@@ -64,7 +65,7 @@ function main(): void {
   // within a few seconds if the watcher dies — absence means "not running").
   // No pane/process spawn: pushed over the socket the watcher already holds.
   const updateIndicator = (socket: string, workspaceIds: Array<string | undefined>) => {
-    if (!config.showIndicator) return;
+    if (!loaded.config.showIndicator) return;
     const session = sessionLabel(socket);
     const seen = new Set<string>();
     for (const ws of workspaceIds) {
@@ -74,7 +75,7 @@ function main(): void {
       const on = isSpaceEnabled(spaceKey(session, ws));
       const value = on ? `● on${rt.answered ? ` ✓${rt.answered}` : ""}` : "○ off";
       void api
-        .workspaceReportMetadata(socket, ws, { [config.indicatorToken]: value }, POLL_MS * 5)
+        .workspaceReportMetadata(socket, ws, { [loaded.config.indicatorToken]: value }, POLL_MS * 5)
         .catch(() => {
           /* indicator is best-effort */
         });
@@ -93,10 +94,14 @@ function main(): void {
         lastHandled.delete(k); // no prompt now -> a later one can be answered
         return;
       }
-      if (prompt.allowOnceNum === null || prompt.denyNum === null) return; // half-rendered
+      // Anti half-render: a Yes/No prompt mid-draw may show "Yes" before "No".
+      // Wait for both. A recommended-only decision prompt (neither Yes nor No)
+      // has no such pair, so let it through to the approver.
+      const looksYesNo = prompt.allowOnceNum !== null || prompt.denyNum !== null;
+      if (looksYesNo && (prompt.allowOnceNum === null || prompt.denyNum === null)) return;
       if (lastHandled.get(k) === prompt.signature) return; // already answered
 
-      const res = resolvePrompt(prompt, config, loaded.rules);
+      const res = resolvePrompt(prompt, loaded.config, loaded.rules);
       const session = sessionLabel(socket);
       log({
         event: "prompt",
@@ -111,7 +116,7 @@ function main(): void {
       });
       if (res.action === "skip") return;
 
-      const num = res.action === "allow" ? prompt.allowOnceNum : prompt.denyNum;
+      const num = res.optionNum;
       if (num === null) return;
 
       const detail = `${prompt.event?.tool ?? prompt.kind}${prompt.event?.argument ? " " + prompt.event.argument : ""}`;
@@ -126,7 +131,7 @@ function main(): void {
       }
 
       lastHandled.set(k, prompt.signature);
-      if (config.dryRun) {
+      if (loaded.config.dryRun) {
         log({ event: "dry_run", session, pane, wouldSend: [String(num), "enter"] });
         record({ ts: new Date().toISOString(), pane: paneLabel, action: "dry-run", detail });
         writeRuntime(rt);
@@ -174,8 +179,32 @@ function main(): void {
     }
   };
 
+  // Hot-reload config.json when its mtime changes, so edits from the `edit`
+  // entrypoint (or any editor) take effect within a poll — no watcher restart.
+  const reloadConfig = () => {
+    const path = configFilePath();
+    const mtime = fileMtimeMs(path);
+    if (mtime === configMtime) return;
+    configMtime = mtime;
+    try {
+      loaded = loadConfig();
+      log({
+        event: "config_reloaded",
+        path,
+        defaultDecision: loaded.config.defaultDecision,
+        acceptRecommended: loaded.config.acceptRecommended,
+        allow: loaded.rules.allow.length,
+        deny: loaded.rules.deny.length,
+        ask: loaded.rules.ask.length,
+      });
+    } catch (e) {
+      log({ event: "config_reload_error", path, error: (e as Error).message });
+    }
+  };
+
   const tick = async () => {
-    const sockets = discoverSockets(config.socketPath);
+    reloadConfig();
+    const sockets = discoverSockets(loaded.config.socketPath);
     // Drop state for sockets that no longer exist (session closed).
     const live = new Set(sockets);
     for (const s of [...socketUp.keys()]) if (!live.has(s)) socketUp.delete(s);
@@ -195,12 +224,13 @@ function main(): void {
 
   log({
     event: "start",
-    sockets: discoverSockets(config.socketPath),
+    sockets: discoverSockets(loaded.config.socketPath),
     pollMs: POLL_MS,
-    autoApprove: config.autoApprove,
-    defaultDecision: config.defaultDecision,
-    promptKinds: config.promptKinds,
-    dryRun: config.dryRun,
+    autoApprove: loaded.config.autoApprove,
+    defaultDecision: loaded.config.defaultDecision,
+    promptKinds: loaded.config.promptKinds,
+    dryRun: loaded.config.dryRun,
+    acceptRecommended: loaded.config.acceptRecommended,
     seededFrom: loaded.seededFrom,
   });
 

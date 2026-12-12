@@ -1,5 +1,5 @@
-import { readFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, existsSync, mkdirSync, writeFileSync, statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { readClaudeSettings, defaultSettingsPath } from "./settings.js";
 import type { Decision, RuleSets } from "./rules.js";
 
@@ -25,6 +25,14 @@ export interface HerdrConfig {
   /** Answer even when the prompt can't be parsed into a tool event. */
   approveUnparseable: boolean;
 
+  /**
+   * Opt-in: for a prompt the Yes/No path doesn't auto-answer (e.g. a multi-choice
+   * decision), accept the option the TUI marks as default/recommended. When no
+   * option is marked, the watcher declines and leaves it to you. Still gated by
+   * deny/ask rules where the prompt parses into a tool event. Default false.
+   */
+  acceptRecommended: boolean;
+
   /** Override the herdr API socket path (else $HERDR_SOCKET_PATH / default). */
   socketPath: string | null;
   /** Detect + log but never send keys. */
@@ -48,6 +56,7 @@ export const DEFAULT_CONFIG: HerdrConfig = {
   defaultDecision: "allow",
   promptKinds: ["tool", "edit"],
   approveUnparseable: false,
+  acceptRecommended: false,
   socketPath: null,
   dryRun: false,
   logFile: null,
@@ -89,6 +98,7 @@ export function loadConfig(explicitPath?: string | null): LoadedConfig {
   if (process.env.HERDR_ALLOW_ONCE_DRYRUN === "1") config.dryRun = true;
   if (process.env.HERDR_ALLOW_ONCE_DISABLE === "1") config.autoApprove = false;
   if (process.env.HERDR_ALLOW_ONCE_NO_INDICATOR === "1") config.showIndicator = false;
+  if (process.env.HERDR_ALLOW_ONCE_RECOMMENDED === "1") config.acceptRecommended = true;
   const envDefault = process.env.HERDR_ALLOW_ONCE_DEFAULT;
   if (envDefault === "allow" || envDefault === "ask" || envDefault === "deny") {
     config.defaultDecision = envDefault;
@@ -110,4 +120,52 @@ export function loadConfig(explicitPath?: string | null): LoadedConfig {
   };
 
   return { config, rules, configPath, seededFrom };
+}
+
+/** Where loadConfig() looks for config.json, or null when herdr set no config dir. */
+export function configFilePath(): string | null {
+  return process.env.HERDR_PLUGIN_CONFIG_DIR
+    ? resolve(process.env.HERDR_PLUGIN_CONFIG_DIR, "config.json")
+    : null;
+}
+
+/** mtime of a file in ms, or 0 when it is missing/unreadable. */
+export function fileMtimeMs(path: string | null): number {
+  if (!path) return 0;
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Starter config.json written on first setup (and by the `edit` entrypoint when
+ * none exists), so the rules are a file to edit rather than something hidden.
+ * `_help` is an inert comment the loader ignores.
+ */
+export const STARTER_CONFIG = {
+  _help: [
+    'herdr-allow-once rules. Syntax: "Tool" or "Tool(glob)"; glob * = any chars.',
+    "Precedence: deny > ask > allow > defaultDecision. Patterns test the command",
+    "line (Bash/PowerShell) or the file path (Edit/Write/Read).",
+    'Examples: "Bash(git *)", "Bash(npm *)", "Edit(*.md)", "Edit(*.env)".',
+    'defaultDecision "allow" = auto-accept everything unmatched; "ask" = whitelist',
+    "mode. Also seeded from ~/.claude/settings.json. acceptRecommended: for a prompt",
+    "the Yes/No path can't answer, accept the option the TUI marks as default; if",
+    "none is marked, it's left to you. Edits apply live — no restart.",
+  ],
+  defaultDecision: "allow",
+  allow: [] as string[],
+  ask: [] as string[],
+  deny: [] as string[],
+  acceptRecommended: false,
+};
+
+/** Write the starter config.json if the user has none. Returns the path + whether written. */
+export function ensureStarterConfig(path = configFilePath()): { path: string | null; wrote: boolean } {
+  if (!path || existsSync(path)) return { path, wrote: false };
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(STARTER_CONFIG, null, 2) + "\n");
+  return { path, wrote: true };
 }

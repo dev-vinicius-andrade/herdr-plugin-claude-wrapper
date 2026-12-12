@@ -4,6 +4,8 @@ import { evaluate, type Decision, type RuleSets } from "./rules.js";
 
 export interface Resolution {
   action: "allow" | "deny" | "skip";
+  /** the option number to send, when action != skip */
+  optionNum: number | null;
   /** bytes to write to the PTY, when action != skip */
   keystroke: string | null;
   decision: Decision | null;
@@ -12,13 +14,28 @@ export interface Resolution {
 
 const SKIP = (reason: string): Resolution => ({
   action: "skip",
+  optionNum: null,
   keystroke: null,
   decision: null,
   reason,
 });
 
+const send = (
+  action: "allow" | "deny",
+  optionNum: number,
+  decision: Decision | null,
+  reason: string,
+): Resolution => ({ action, optionNum, keystroke: `${optionNum}\r`, decision, reason });
+
 /**
  * Decide what to do about a detected prompt. Pure: no side effects.
+ *
+ * Order:
+ *   1. folder-trust prompts are never auto-answered;
+ *   2. a deny/ask rule (when the prompt parses into a tool event) always wins;
+ *   3. the Yes/No permission path auto-answers "allow once" per defaultDecision;
+ *   4. opt-in fallback: accept the TUI's recommended/default option, if one is
+ *      marked — otherwise skip and leave it to the human.
  */
 export function resolve(
   prompt: DetectedPrompt,
@@ -26,36 +43,43 @@ export function resolve(
   rules: RuleSets,
 ): Resolution {
   if (!config.autoApprove) return SKIP("autoApprove=false");
-  if (!config.promptKinds.includes(prompt.kind)) {
-    return SKIP(`prompt kind "${prompt.kind}" not in promptKinds`);
-  }
+  if (prompt.kind === "trust") return SKIP("folder-trust: left to human");
 
-  let decision: Decision;
-  if (prompt.event) {
-    decision = evaluate(prompt.event, rules) ?? config.defaultDecision;
-  } else {
-    if (!config.approveUnparseable) return SKIP("prompt not parseable into a tool event");
-    decision = config.defaultDecision;
-  }
+  // Rule decision, only when the prompt parsed into a tool event.
+  const decision: Decision | null = prompt.event ? evaluate(prompt.event, rules) : null;
 
+  if (decision === "deny") {
+    if (prompt.denyNum === null) return SKIP("deny, but no 'No' option detected");
+    return send("deny", prompt.denyNum, decision, `deny -> option ${prompt.denyNum}`);
+  }
   if (decision === "ask") return SKIP("rule says ask (leave to human)");
 
-  if (decision === "allow") {
-    if (prompt.allowOnceNum === null) return SKIP("no allow-once option detected");
-    return {
-      action: "allow",
-      keystroke: `${prompt.allowOnceNum}\r`,
-      decision,
-      reason: `allow once -> option ${prompt.allowOnceNum}`,
-    };
+  // --- Yes/No permission path (unchanged behaviour) ---
+  const kindEnabled = config.promptKinds.includes(prompt.kind);
+  const unmatchedAllow =
+    decision === null &&
+    config.defaultDecision === "allow" &&
+    (prompt.event !== null || config.approveUnparseable);
+  const allow = decision === "allow" || unmatchedAllow;
+
+  if (kindEnabled && allow && prompt.allowOnceNum !== null) {
+    return send("allow", prompt.allowOnceNum, decision ?? "allow", `allow once -> option ${prompt.allowOnceNum}`);
   }
 
-  // deny
-  if (prompt.denyNum === null) return SKIP("no deny option detected");
-  return {
-    action: "deny",
-    keystroke: `${prompt.denyNum}\r`,
-    decision,
-    reason: `deny -> option ${prompt.denyNum}`,
-  };
+  // --- opt-in: accept the recommended/default option ---
+  if (config.acceptRecommended && prompt.recommendedNum !== null) {
+    return send(
+      "allow",
+      prompt.recommendedNum,
+      decision ?? config.defaultDecision,
+      `accept recommended -> option ${prompt.recommendedNum}`,
+    );
+  }
+
+  if (allow && prompt.allowOnceNum === null) return SKIP("allow, but no allow-once option detected");
+  return SKIP(
+    config.acceptRecommended
+      ? "no option marked recommended; left to human"
+      : "no rule matched; left to human",
+  );
 }
