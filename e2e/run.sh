@@ -126,9 +126,10 @@ echo "config-server inventory -> envmgr registered child session '$CHILD_SESSION
 # The registered set must equal what config-server actually serves (prove envmgr
 # consumed the live inventory, not a baked-in list).
 step "Registered children match config-server inventory"
-# The config-server coordinates live in envmgr's environment (compose), not this
-# host shell; expand them INSIDE the container so set -u here doesn't trip.
-INV=$(cexec sh -c 'curl -fsS "$CONFIG_SERVER_URL/config/$CONFIG_APP/$CONFIG_ENV?format=json"' 2>/dev/null || true)
+# Fetch straight from config-server (authenticated, via the same helper the
+# entrypoints use) INSIDE envmgr, where the config-server coordinates + creds
+# live — so this host shell's set -u does not trip and auth is exercised here too.
+INV=$(cexec bash /opt/e2e/cs-fetch-inventory.sh 2>/dev/null || true)
 match=$(node -e '
   const reg=JSON.parse(process.argv[1]||"{}"), inv=JSON.parse(process.argv[2]||"{}");
   const norm=a=>(a||[]).map(c=>c.name+":"+c.session).sort().join(",");
@@ -167,11 +168,15 @@ echo "status answered (before): ${ANSWERED_BEFORE:-?}"
 #   session: "parent" is literal; "CHILD" is resolved to the session config-server
 #            assigned the child (so the child set is never hardcoded here).
 #   expect: allow|deny|skip|left ; optnum: option the watcher should send (sent cases)
+#   decision-marked: a non-Yes/No prompt with a caret-marked option. 0.6.0's
+#   detector now RECOGNISES it (0.4.0 did not), but with acceptRecommended off
+#   (the shipped default) the watcher still leaves it -> logged skip, not sent.
+#   decision-unmarked has no marker at all -> detector returns null -> no log.
 SCENARIOS="
 parent bash-allow      allow 1
 parent edit-ask        skip  -
 parent bash-unmatched  skip  -
-parent decision-marked left  -
+parent decision-marked skip  -
 CHILD  ps-allow        allow 1
 CHILD  edit-allow      allow 1
 CHILD  bash-deny       deny  3

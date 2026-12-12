@@ -7,17 +7,12 @@
 set -euo pipefail
 export XDG_CONFIG_HOME=/root/.config
 HOST="${E2E_HOST:?E2E_HOST must be set to this child name in the inventory}"
-CS_URL="${CONFIG_SERVER_URL:?CONFIG_SERVER_URL must be set}"
-CS_APP="${CONFIG_APP:?CONFIG_APP must be set}"
-CS_ENV="${CONFIG_ENV:?CONFIG_ENV must be set}"
-INV_URL="$CS_URL/config/$CS_APP/$CS_ENV?format=json"
+: "${CONFIG_SERVER_URL:?CONFIG_SERVER_URL must be set}"
 
-echo "user-machine: waiting for config-server ($CS_URL/health)"
-for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CS_URL/health" 2>/dev/null && break; sleep 0.5; done
-curl -fsS -o /dev/null "$CS_URL/health" 2>/dev/null || { echo "user-machine: config-server never healthy"; exit 1; }
-
-echo "user-machine: fetching inventory ($INV_URL)"
-INV=$(curl -fsS "$INV_URL") || { echo "user-machine: inventory fetch failed"; exit 1; }
+# Authenticate to config-server (Local auth) and fetch the inventory. The helper
+# retries until web + API + auth are all up, so it doubles as a readiness gate.
+echo "user-machine: authenticating + fetching inventory from config-server ($CONFIG_SERVER_URL)"
+INV=$(bash /opt/e2e/cs-fetch-inventory.sh) || { echo "user-machine: inventory fetch failed"; exit 1; }
 SESSION=$(printf '%s' "$INV" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const inv=JSON.parse(s);const me=(inv.children||[]).find(c=>c.name===process.env.E2E_HOST);if(!me){process.exit(1)}process.stdout.write(me.session)})') || { echo "user-machine: not listed in inventory as $HOST"; exit 1; }
 echo "user-machine: config-server assigns me session '$SESSION'"
 
