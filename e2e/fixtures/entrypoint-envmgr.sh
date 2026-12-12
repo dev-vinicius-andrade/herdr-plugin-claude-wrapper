@@ -11,10 +11,7 @@ STATE=/root/state
 CONF=/root/pconf
 PLUGIN=/opt/plugin
 PARENT_SOCK=/root/.config/herdr/sessions/parent/herdr.sock
-CS_URL="${CONFIG_SERVER_URL:?CONFIG_SERVER_URL must be set}"
-CS_APP="${CONFIG_APP:?CONFIG_APP must be set}"
-CS_ENV="${CONFIG_ENV:?CONFIG_ENV must be set}"
-INV_URL="$CS_URL/config/$CS_APP/$CS_ENV?format=json"
+: "${CONFIG_SERVER_URL:?CONFIG_SERVER_URL must be set}"
 
 mkdir -p "$STATE" "$CONF" /root/.config/herdr/sessions/parent
 cp /opt/e2e/config.json "$CONF/config.json"
@@ -25,15 +22,10 @@ for _ in $(seq 1 60); do [ -S "$PARENT_SOCK" ] && break; sleep 0.25; done
 [ -S "$PARENT_SOCK" ] || { echo "envmgr: parent server FAILED"; cat /root/parent-server.log; exit 1; }
 echo "envmgr: parent server up"
 
-echo "envmgr: waiting for config-server ($CS_URL/health)"
-for _ in $(seq 1 120); do
-  curl -fsS -o /dev/null "$CS_URL/health" 2>/dev/null && break
-  sleep 0.5
-done
-curl -fsS -o /dev/null "$CS_URL/health" 2>/dev/null || { echo "envmgr: config-server never became healthy"; exit 1; }
-
-echo "envmgr: fetching inventory from config-server ($INV_URL)"
-INV=$(curl -fsS "$INV_URL") || { echo "envmgr: inventory fetch failed"; exit 1; }
+# Authenticate to config-server (Local auth) and fetch the inventory. The helper
+# retries until web + API + auth are all up, so it doubles as a readiness gate.
+echo "envmgr: authenticating + fetching inventory from config-server ($CONFIG_SERVER_URL)"
+INV=$(bash /opt/e2e/cs-fetch-inventory.sh) || { echo "envmgr: inventory fetch failed"; exit 1; }
 printf '%s\n' "$INV"
 
 # Register every child the inventory declares: wait for its socket, record it.

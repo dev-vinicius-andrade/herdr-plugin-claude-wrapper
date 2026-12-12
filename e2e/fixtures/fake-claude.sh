@@ -35,8 +35,8 @@ render() {
     edit-ask)        # edit config/secret.env   -> ask rule Edit(*secret*) -> skip
       printf '%s\n' "Edit file config/secret.env" \
         "Do you want to make this edit?> 1. Yes   2. Yes, allow all edits   3. No" ;;
-    decision-marked)   # non-Yes/No decision WITH caret marker. 0.4.0 has no
-                       # acceptRecommended and no Yes/No options -> detector null -> left.
+    decision-marked)   # non-Yes/No decision WITH caret marker on option 1. 0.6.0
+                       # detects it; acceptRecommended is off by default -> skip.
       printf '%s\n' "Do you want to proceed?" \
         "> 1. Keep local changes" "  2. Keep remote changes" "  3. Abort" ;;
     decision-unmarked) # same, no caret -> also left.

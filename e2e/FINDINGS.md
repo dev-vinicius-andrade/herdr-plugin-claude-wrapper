@@ -124,21 +124,25 @@ config per app/environment over HTTP (`GET /config/<app>/<env>?format=json|yaml|
 is the host-inventory source of truth **upstream** of `envmgr`, and is **not** in the
 plugin's decision path — the watcher never reads it.
 
-The harness runs the **real published image** `ghcr.io/andradev-io/config-server-api-demo`.
-Only the demo images are published (`-api-demo`, `-web`, `-demo-idp`); the demo image is the
-regular API plus a baked seed. We run it as a plain config server, **no OIDC**:
+The harness runs the **real published images** as a normal local deployment with
+config-server's **built-in Local auth** ([`docs/local-auth.md`](https://github.com/andradev-io/config-server/blob/main/docs/local-auth.md)) —
+no Keycloak/OIDC, no external identity provider:
 
-- `ASPNETCORE_ENVIRONMENT=Development` → no authentication, GETs are anonymous (verified).
-  The full prod deployment is Production + OIDC behind the `-web` nginx with `-demo-idp`,
-  but that OIDC/web stack is not needed to serve config in Development mode.
-- `ConfigSource__Path=/config` points at a config dir baked into a thin image
-  (`e2e/Dockerfile.configsrv`) holding app `herdr-fleet` with `default.yaml` (the inventory)
-  + `e2e.json` (the env override — the API returns 404 unless BOTH a default and an override
-  for the env exist). We bake rather than bind-mount because compose may target a remote
-  podman engine that cannot see the host filesystem.
-- **Port 7777**, not the image default 8080: under this podman/WSL netns the app
-  double-binds and fails with `address already in use` on both 8080 and 5000 (a fresh,
-  isolated container still clashes; port 7777 binds cleanly). So the entrypoint does
+- **`config-server-api`** (`ghcr.io/andradev-io/config-server-api`, the plain API — not the
+  demo image): `Auth__Mode=Local` + `Auth__Local__AdminUsername/AdminPassword` (≥10 chars).
+  First start creates the admin. Serves the host inventory as the config app `herdr-fleet`,
+  baked into `/app/config-files` (the default `ConfigSource:Path`) via a thin image
+  (`e2e/Dockerfile.configsrv`): `default.yaml` (the inventory) + `e2e.json` (the env
+  override — the API 404s unless BOTH a default and an env override exist). We bake rather
+  than bind-mount because compose may target a remote podman engine that cannot see the host
+  filesystem.
+- **`config-server-web`** (`ghcr.io/andradev-io/config-server-web`): the real nginx
+  front/UI, `API_UPSTREAM=config-server-api:7777`. It proxies `/api` and `/config` to the
+  API; clients talk to **this** (`http://config-server:8080`), exactly like a real deploy.
+- **Port 7777** for the API, not the image default 8080: under this podman/WSL netns the
+  .NET app double-binds and fails with `address already in use` on both 8080 and 5000 (a
+  fresh, isolated container still clashes — the image sets BOTH `ASPNETCORE_HTTP_PORTS=8080`
+  and `ASPNETCORE_URLS=:8080`). Port 7777 binds cleanly, so the entrypoint does
   `unset ASPNETCORE_HTTP_PORTS; export ASPNETCORE_URLS=http://0.0.0.0:7777`.
 
 The inventory is a normal config value:
@@ -150,11 +154,22 @@ children:
     session: user
 ```
 
-Both `envmgr` and the child **consume it over HTTP** (`curl` + `node` JSON parse): the
-child (keyed by its `$E2E_HOST`) learns which herdr session to serve; `envmgr` learns which
-children to cover, waits for each declared child's session socket, and writes
-`registered.json`. `run.sh` reads the child session from `registered.json` (never hardcoded)
-and asserts the registered set equals what config-server actually serves. The one static
-coupling that remains is the `child_sock` volume mount path in compose
-(`sessions/user`), which must match the session name the inventory assigns — documented in
-compose.yaml.
+Both `envmgr` and the child **authenticate and consume it over HTTP**
+(`e2e/fixtures/cs-fetch-inventory.sh`: `POST /api/auth/login` → bearer token →
+`GET /config/herdr-fleet/e2e`, through the web proxy): the child (keyed by its `$E2E_HOST`)
+learns which herdr session to serve; `envmgr` learns which children to cover, waits for each
+declared child's session socket, and writes `registered.json`. `run.sh` reads the child
+session from `registered.json` (never hardcoded) and asserts the registered set equals what
+config-server actually serves (via the same authenticated helper). The login retry loop also
+serves as the readiness gate for web + API + auth. The one static coupling that remains is
+the `child_sock` volume mount path in compose (`sessions/user`), which must match the session
+name the inventory assigns — documented in compose.yaml.
+
+**Note — `acceptRecommended` / `decision-marked` on 0.6.0:** this harness now builds against
+plugin 0.6.0 (current `main`), which added `acceptRecommended` and a detector that recognises
+non-Yes/No decision prompts. With `acceptRecommended` **off** (the shipped default in the
+e2e `config.json`), the `decision-marked` scenario is now *detected* and logged as `skip`
+(0.4.0 left it undetected). We keep `acceptRecommended` off so the `bash-unmatched` scenario
+still proves "unmatched → left to human": `acceptRecommended` is a **global** fallback that
+would auto-accept the caret-marked option of *any* unmatched prompt, which would defeat that
+coverage. Exercising `acceptRecommended=on` would need its own config/run.

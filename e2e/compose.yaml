@@ -1,15 +1,20 @@
 # e2e topology (podman 6.1.4 + docker-compose v5.5.0, or docker compose).
 #
-#   config-server ──(HTTP: GET /config)──▶ envmgr ──(child-sock volume)──▶ user-machine
-#   REAL config.andradev.io image          herdr PARENT server             herdr CHILD server
-#   serves the host inventory              + plugin (linked) + watcher      panes physically run here
+#   config-server-api ──▶ config-server ──(HTTP+auth)──▶ envmgr ──(child-sock)──▶ user-machine
+#   REAL config-server    REAL web/nginx    GET /config    herdr PARENT            herdr CHILD
+#   API + Local auth      reverse proxy     with bearer    + plugin + watcher      panes run here
 #
-# config-server is the ACTUAL config-server (ghcr.io/andradev-io/config-server-
-# api-demo) run in Development mode (no OIDC) against a mounted config dir. It
-# publishes the host inventory as a normal config app/environment; envmgr AND the
-# child fetch it over HTTP (GET /config/<app>/<env>) and act on it — the child
-# learns which herdr session to serve, envmgr learns which children to cover.
-# The plugin itself never talks to config-server (it is upstream glue).
+# config-server is the ACTUAL config-server (config.andradev.io), the real
+# published images run as a normal local deployment with its BUILT-IN auth
+# (Auth:Mode=Local, docs/local-auth.md) — no Keycloak/OIDC:
+#   - config-server-api: the plain API with Local auth; serves the host inventory
+#     as the config app "herdr-fleet" (baked into /app/config-files).
+#   - config-server (web): the real nginx front/UI that proxies /api and /config
+#     to the API; this is what clients talk to, exactly like a real deployment.
+# envmgr AND the child authenticate (POST /api/auth/login -> bearer token) and
+# fetch GET /config/<app>/<env>, then act on it: the child learns which herdr
+# session to serve, envmgr learns which children to cover. The plugin itself
+# never talks to config-server (it is upstream glue).
 #
 # The one watcher in `envmgr` covers BOTH the parent session and each child
 # session the inventory declares, because the child's session-socket dir is
@@ -20,12 +25,11 @@
 name: herdr-e2e
 
 services:
-  # The REAL config-server (config.andradev.io). The published image is the demo
-  # build, but demo/OIDC is off here: ASPNETCORE_ENVIRONMENT=Development makes it
-  # a plain no-auth config server reading /config. It listens on 7777 — the image
-  # defaults (ASPNETCORE_URLS/HTTP_PORTS=8080) are unset/overridden because 8080
-  # and 5000 double-bind under this podman netns (see FINDINGS.md §3).
-  config-server:
+  # The REAL config-server API with built-in Local auth. It listens on 7777 —
+  # the image defaults (ASPNETCORE_URLS/HTTP_PORTS=8080) are cleared/overridden
+  # because 8080 and 5000 double-bind under this podman netns (see FINDINGS.md
+  # §3). First start creates the admin from Auth:Local:AdminPassword.
+  config-server-api:
     build:
       context: ..
       dockerfile: e2e/Dockerfile.configsrv
@@ -35,13 +39,32 @@ services:
       - -lc
       - 'unset ASPNETCORE_HTTP_PORTS; export ASPNETCORE_URLS=http://0.0.0.0:7777; exec dotnet ConfigServer.Application.Api.dll'
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      ConfigSource__Path: /config
+      ASPNETCORE_ENVIRONMENT: Production
+      Auth__Mode: Local
+      Auth__Local__AdminUsername: admin
+      Auth__Local__AdminPassword: e2e-admin-pass
+      ConfigSource__Path: /app/config-files
+      ConfigSource__AllowWrite: "true"
+      # Only the web container reaches the API, so its X-Forwarded-For is trusted.
+      ForwardedHeaders__Enabled: "true"
+      ForwardedHeaders__TrustAllProxies: "true"
+    volumes:
+      - cs_data:/app/data
+
+  # The REAL config-server web front (nginx + Vue UI). Proxies /api and /config
+  # to the API. Clients reach config-server here on 8080, as in a real deploy.
+  config-server:
+    image: ghcr.io/andradev-io/config-server-web:latest
+    environment:
+      API_UPSTREAM: config-server-api:7777
+    depends_on:
+      - config-server-api
 
   # The CHILD host: a herdr server whose panes physically run the fake-claude
-  # processes. It asks config-server (by $E2E_HOST) which session it serves. Its
-  # session-socket dir is exported on the child-sock volume; the mount path must
-  # match the session name config-server assigns it (the inventory says "user").
+  # processes. It authenticates to config-server and asks (by $E2E_HOST) which
+  # session it serves. Its session-socket dir is exported on the child-sock
+  # volume; the mount path must match the session name the inventory assigns it
+  # (the inventory says "user").
   user-machine:
     build:
       context: ..
@@ -50,18 +73,20 @@ services:
     command: ["bash", "/opt/e2e/entrypoint-child.sh"]
     environment:
       E2E_HOST: user-machine
-      CONFIG_SERVER_URL: http://config-server:7777
+      CONFIG_SERVER_URL: http://config-server:8080
       CONFIG_APP: herdr-fleet
       CONFIG_ENV: e2e
+      CONFIG_ADMIN_USER: admin
+      CONFIG_ADMIN_PASS: e2e-admin-pass
     volumes:
       - child_sock:/root/.config/herdr/sessions/user
     depends_on:
       - config-server
 
   # The PARENT: herdr server + the linked local plugin + the single watcher.
-  # Fetches the inventory from config-server over HTTP, registers each declared
-  # child (waits for its session socket), then runs the watcher. Mounts the
-  # child's session-socket dir so discoverSockets() sees it.
+  # Authenticates to config-server, fetches the inventory, registers each
+  # declared child (waits for its session socket), then runs the watcher. Mounts
+  # the child's session-socket dir so discoverSockets() sees it.
   envmgr:
     build:
       context: ..
@@ -69,9 +94,11 @@ services:
     image: herdr-e2e:latest
     command: ["bash", "/opt/e2e/entrypoint-envmgr.sh"]
     environment:
-      CONFIG_SERVER_URL: http://config-server:7777
+      CONFIG_SERVER_URL: http://config-server:8080
       CONFIG_APP: herdr-fleet
       CONFIG_ENV: e2e
+      CONFIG_ADMIN_USER: admin
+      CONFIG_ADMIN_PASS: e2e-admin-pass
     volumes:
       - child_sock:/root/.config/herdr/sessions/user
     depends_on:
@@ -80,3 +107,4 @@ services:
 
 volumes:
   child_sock:
+  cs_data:
