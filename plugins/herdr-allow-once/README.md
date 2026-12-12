@@ -177,7 +177,7 @@ Code: **deny > ask > allow > `defaultDecision`**. Examples:
 }
 ```
 
-### Recommended-option fallback (0.5.0)
+### Recommended-option fallback (0.6.0)
 
 Some prompts aren't Yes/No — a multi-choice decision with options the Yes/No path
 can't answer. With `acceptRecommended: true`, when the TUI **marks a default**
@@ -216,7 +216,7 @@ plugin panes from a keybinding.)
   actions auto-approve.
 - `dryRun:true` logs decisions without sending keys — watch it first.
 
-## Turn it on/off (live, per space) — 0.5.0
+## Turn it on/off (live, per space) — 0.7.0
 
 Three actions flip answering on/off **without restarting** the watcher — it reads
 the state each poll:
