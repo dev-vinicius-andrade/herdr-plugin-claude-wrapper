@@ -4,7 +4,14 @@ import { loadConfig, configFilePath, fileMtimeMs } from "./config.js";
 import { PromptDetector } from "./detector.js";
 import { resolve as resolvePrompt } from "./approver.js";
 import { discoverSockets, sessionLabel, api } from "./herdr.js";
-import { isSpaceEnabled, spaceKey, writeRuntime, type Runtime, type Decision } from "./state.js";
+import {
+  isSpaceEnabled,
+  spaceKey,
+  writeRuntime,
+  recordSeenPrompt,
+  type Runtime,
+  type Decision,
+} from "./state.js";
 
 const POLL_MS = Number(process.env.HERDR_ALLOW_ONCE_POLL_MS) || 600;
 
@@ -41,6 +48,9 @@ function main(): void {
   // De-dup / concurrency guards, keyed by "<socket>\u0000<pane>" so the same pane
   // id in two different sessions never collides.
   const lastHandled = new Map<string, string>();
+  // Per-pane signature of the prompt last recorded to recent-prompts.json, so a
+  // prompt lingering on screen across polls is recorded (and counted) once.
+  const lastSeen = new Map<string, string>();
   const inFlight = new Set<string>();
   // Per-socket up/down, so we log a transition once rather than every poll.
   const socketUp = new Map<string, boolean>();
@@ -92,6 +102,7 @@ function main(): void {
       const prompt = new PromptDetector().feed(text);
       if (!prompt) {
         lastHandled.delete(k); // no prompt now -> a later one can be answered
+        lastSeen.delete(k);
         return;
       }
       // Anti half-render: a Yes/No prompt mid-draw may show "Yes" before "No".
@@ -99,10 +110,25 @@ function main(): void {
       // has no such pair, so let it through to the approver.
       const looksYesNo = prompt.allowOnceNum !== null || prompt.denyNum !== null;
       if (looksYesNo && (prompt.allowOnceNum === null || prompt.denyNum === null)) return;
-      if (lastHandled.get(k) === prompt.signature) return; // already answered
 
       const res = resolvePrompt(prompt, loaded.config, loaded.rules);
       const session = sessionLabel(socket);
+
+      // Record every distinct prompt we see (even ones we skip), so the config
+      // panel can turn it into a rule with one keypress. Once per signature.
+      if (lastSeen.get(k) !== prompt.signature) {
+        lastSeen.set(k, prompt.signature);
+        recordSeenPrompt({
+          tool: prompt.event?.tool ?? "",
+          argument: prompt.event?.argument ?? "",
+          kind: prompt.kind,
+          signature: prompt.signature,
+          disposition: res.action,
+          decision: res.decision,
+        });
+      }
+
+      if (lastHandled.get(k) === prompt.signature) return; // already answered
       log({
         event: "prompt",
         session,
@@ -166,7 +192,10 @@ function main(): void {
       const present = new Set(ordered.map((p) => key(socket, p.pane_id)));
       for (const p of ordered) void handlePane(socket, p.pane_id, p.workspace_id);
       for (const k of [...lastHandled.keys()]) {
-        if (k.startsWith(socket + "\u0000") && !present.has(k)) lastHandled.delete(k);
+        if (k.startsWith(socket + "\u0000") && !present.has(k)) {
+          lastHandled.delete(k);
+          lastSeen.delete(k);
+        }
       }
       updateIndicator(socket, ordered.map((p) => p.workspace_id));
       return true;
@@ -211,6 +240,10 @@ function main(): void {
     for (const k of [...lastHandled.keys()]) {
       const s = k.slice(0, k.indexOf("\u0000"));
       if (!live.has(s)) lastHandled.delete(k);
+    }
+    for (const k of [...lastSeen.keys()]) {
+      const s = k.slice(0, k.indexOf("\u0000"));
+      if (!live.has(s)) lastSeen.delete(k);
     }
 
     const results = await Promise.all(sockets.map((s) => tickSocket(s)));
