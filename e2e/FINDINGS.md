@@ -121,8 +121,10 @@ patched.
 `config-server` stands in for the user's real **config-manager** (`config.andradev.io`): the
 host-inventory source of truth that sits **upstream** of `envmgr`. The parent `envmgr`
 reads which hosts to use from it and registers/pushes them as child machines. It is **not**
-in the plugin's decision path — the watcher never reads it. The real config-manager repo is
-not available here, so the harness ships a **lightweight stub**: config-server writes a
-`hosts.json` inventory to a shared volume naming the child host; envmgr reads it before
-registering/covering the child. Reproducing the real config-manager → envmgr host handoff
-(custom glue, not stock herdr) is a **follow-up**.
+in the plugin's decision path — the watcher never reads it. The user **confirmed** this
+inventory-provider-upstream shape is the real flow, so the harness models it with a
+**lightweight stub** (the real config-manager repo is separate and not needed here):
+config-server writes a `hosts.json` inventory to a shared volume naming the child host;
+envmgr reads it before covering the child. The stub stands in for config.andradev.io
+itself; wiring the actual config-manager service is optional and not required for the
+plugin e2e.

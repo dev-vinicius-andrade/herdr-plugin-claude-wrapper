@@ -14,7 +14,8 @@ name: herdr-e2e
 services:
   # config.andradev.io stand-in: the host-inventory source of truth, upstream of
   # envmgr. Writes a hosts.json naming the child; NOT in the plugin decision path.
-  # Stub only — the real config-manager repo is separate (see FINDINGS.md §3).
+  # Stub by design — the user confirmed this inventory-provider shape IS the real
+  # flow; the actual config-manager service is separate (see FINDINGS.md §3).
   config-server:
     build:
       context: ..
