@@ -1,10 +1,20 @@
-import { isEnabled, readRuntime } from "./state.js";
+import { isSpaceEnabled, isGloballyEnabled, spaceKey, readRuntime } from "./state.js";
 
 /**
  * A live status pane (herdr plugin pane entrypoint). Redraws every second:
  * a coloured border — green when ON, red when OFF — the watcher's health, the
  * number answered, and the most recent decisions. Runs until the pane closes.
+ *
+ * The ON/OFF state shown is THIS pane's own space (herdr gives the pane its
+ * HERDR_SESSION + HERDR_WORKSPACE_ID), since pausing is per space now.
  */
+
+const PANEL_SESSION = process.env.HERDR_SESSION;
+const PANEL_WS = process.env.HERDR_WORKSPACE_ID;
+function spaceOn(): boolean {
+  if (PANEL_SESSION && PANEL_WS) return isSpaceEnabled(spaceKey(PANEL_SESSION, PANEL_WS));
+  return isGloballyEnabled();
+}
 
 const ESC = "\x1b[";
 const reset = `${ESC}0m`;
@@ -30,7 +40,7 @@ function pad(s: string, w: number): string {
 function draw(): void {
   const cols = Math.min(process.stdout.columns ?? 72, 80);
   const w = Math.max(40, cols) - 2; // inner width
-  const on = isEnabled();
+  const on = spaceOn();
   const rt = readRuntime();
   const fresh = rt ? Date.now() - rt.lastPollTs < 3000 : false;
   const bc = on ? green : red; // border colour

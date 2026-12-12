@@ -216,7 +216,7 @@ plugin panes from a keybinding.)
   actions auto-approve.
 - `dryRun:true` logs decisions without sending keys — watch it first.
 
-## Turn it on/off (live)
+## Turn it on/off (live, per space) — 0.5.0
 
 Three actions flip answering on/off **without restarting** the watcher — it reads
 the state each poll:
@@ -227,7 +227,15 @@ herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.enable
 herdr plugin action invoke dev-vinicius-andrade.herdr-allow-once.disable
 ```
 
-While OFF the watcher keeps running and logging (as `paused`) but sends no keys.
+**Scope is the current space** (workspace). herdr hands the action its
+`HERDR_SESSION` + `HERDR_WORKSPACE_ID`, so `prefix+a` pauses only the space you
+press it in — other spaces keep answering. State is keyed `<session>:<workspace>`
+in `pause.json`. Invoked with no workspace context, the actions fall back to a
+global switch (pauses every space). A pre-0.5.0 global `disabled` flag is honoured
+as a global pause until the next toggle, then migrated into `pause.json`.
+
+While a space is OFF the watcher keeps running and logging (as `paused`) but sends
+no keys for that space.
 
 **Install already binds `prefix+a`** to the toggle (herdr prefix, default
 `ctrl+b`, then `a`). To use a different key, edit the block setup added to your
@@ -238,7 +246,7 @@ While OFF the watcher keeps running and logging (as `paused`) but sends no keys.
 key = "prefix+a"                 # herdr prefix + a
 type = "plugin_action"
 command = "dev-vinicius-andrade.herdr-allow-once.toggle"
-description = "toggle herdr-allow-once"
+description = "toggle herdr-allow-once (current space)"
 ```
 
 ## Is it active? (sidebar badge)
@@ -261,7 +269,7 @@ add the token yourself. After any sidebar change, relaunch herdr (or
 `prefix + shift + r`). Each workspace shows:
 
 - `● on` — active (adds `✓N` once it has answered N prompts)
-- `○ off` — paused (`disable`/`toggle`)
+- `○ off` — this space is paused (`disable`/`toggle` in that space)
 - **nothing** — the watcher isn't running (badge self-clears ~3s after it stops)
 
 Token name and on/off are configurable (`indicatorToken`, `showIndicator`; env
