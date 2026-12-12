@@ -1,0 +1,10 @@
+{
+  "autoApprove": true,
+  "seedFromClaudeSettings": false,
+  "defaultDecision": "ask",
+  "promptKinds": ["tool", "edit"],
+  "showIndicator": false,
+  "allow": ["Bash(npm *)", "PowerShell(*)", "Edit(src/*)"],
+  "deny": ["Bash(rm *)"],
+  "ask": ["Edit(*secret*)"]
+}

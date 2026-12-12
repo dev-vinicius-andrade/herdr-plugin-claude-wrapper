@@ -1,0 +1,58 @@
+# e2e topology (podman 6.1.4 + docker-compose v5.5.0, or docker compose).
+#
+#   config-server ──(inventory volume)──▶ envmgr ──(child-sock volume)──▶ user-machine
+#     host inventory stub                 herdr PARENT server              herdr CHILD server
+#     (config-manager stand-in)           + plugin (linked) + watcher      panes physically run here
+#
+# The one watcher in `envmgr` covers BOTH the parent session and the child's
+# session because the child's session-socket dir is shared into envmgr via a
+# named volume (see e2e/FINDINGS.md §2 for why this stands in for SSH machines).
+#
+# Build context is the repo root so the LOCAL plugin checkout is what is tested.
+name: herdr-e2e
+
+services:
+  # config.andradev.io stand-in: the host-inventory source of truth, upstream of
+  # envmgr. Writes a hosts.json naming the child; NOT in the plugin decision path.
+  # Stub only — the real config-manager repo is separate (see FINDINGS.md §3).
+  config-server:
+    build:
+      context: ..
+      dockerfile: e2e/Dockerfile
+    image: herdr-e2e:latest
+    command: ["bash", "/opt/e2e/entrypoint-config.sh"]
+    volumes:
+      - inventory:/inventory
+
+  # The CHILD host: a herdr server whose panes physically run the fake-claude
+  # processes. Its session-socket dir is exported on the child-sock volume.
+  user-machine:
+    build:
+      context: ..
+      dockerfile: e2e/Dockerfile
+    image: herdr-e2e:latest
+    command: ["bash", "/opt/e2e/entrypoint-child.sh"]
+    volumes:
+      - child_sock:/root/.config/herdr/sessions/user
+    depends_on:
+      - config-server
+
+  # The PARENT: herdr server + the linked local plugin + the single watcher.
+  # Mounts the child's session-socket dir (so discoverSockets() sees it) and the
+  # inventory from config-server.
+  envmgr:
+    build:
+      context: ..
+      dockerfile: e2e/Dockerfile
+    image: herdr-e2e:latest
+    command: ["bash", "/opt/e2e/entrypoint-envmgr.sh"]
+    volumes:
+      - child_sock:/root/.config/herdr/sessions/user
+      - inventory:/inventory:ro
+    depends_on:
+      - config-server
+      - user-machine
+
+volumes:
+  inventory:
+  child_sock:
