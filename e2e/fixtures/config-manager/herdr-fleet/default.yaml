@@ -1,0 +1,8 @@
+# Host inventory for the herdr fleet, served by the REAL config-server as the
+# app "herdr-fleet". envmgr and each child fetch GET /config/herdr-fleet/<env>
+# and read `children`: envmgr covers each child's session, and each child (by
+# its $E2E_HOST name) learns which herdr session it should serve.
+fleet: herdr-e2e
+children:
+  - name: user-machine
+    session: user
