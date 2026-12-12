@@ -14,12 +14,13 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.7.0)
+## herdr plugin — install (v0.8.0)
 
-**New in 0.7.0:**
-- **Per-space toggle** — `prefix+a` now pauses auto-accept for the **current space only**; other spaces keep answering (was a single global switch).
+**New in 0.8.0:**
+- **Default keybinds** — setup binds `prefix+a` (toggle, current space) and `prefix+e` (open the rules editor). Each is skipped if you already bound that key.
+- **Per-space toggle** (0.7.0) — `prefix+a` pauses auto-accept for the **current space only**; other spaces keep answering.
 - **Rules in `config.json`** — allow/deny/ask in Claude-Code syntax, plus opt-in `acceptRecommended` for non-Yes/No prompts.
-- **Edit rules from the TUI** — a `config` pane opens them in `$EDITOR`; the watcher **hot-reloads on save** (no restart).
+- **Edit rules from the TUI** — `prefix+e` opens them in `$EDITOR`; the watcher **hot-reloads on save** (no restart).
 - **Multi-session watcher** (0.4.0) — one watcher covers every herdr session; Windows install-cleanup lock fixed (0.3.2).
 
 If you use **herdr 0.9+**, install straight from GitHub — no clone, no manual build:
@@ -30,8 +31,9 @@ herdr plugin install dev-vinicius-andrade/herdr-plugin-claude-wrapper/plugins/he
 
 That one command is the whole setup. On install herdr builds the plugin and runs
 a setup step that **binds `prefix+a`** to toggle it (pausing only the **current
-space** — other spaces keep answering), **adds a sidebar badge** so you can see
-it's live, and **starts the watcher** — **enabled by default**. Config
+space** — other spaces keep answering) and **`prefix+e`** to open the rules
+editor, **adds a sidebar badge** so you can see it's live, and **starts the
+watcher** — **enabled by default**. Config
 edits back up `config.toml` first. **Relaunch herdr once** so the keybinding and
 badge load. From then on it watches your panes **across every herdr session** and
 picks "allow once" whenever a Claude agent shows a permission prompt — per your

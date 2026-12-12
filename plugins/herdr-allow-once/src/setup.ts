@@ -29,6 +29,12 @@ import { STARTER_CONFIG } from "./config.js";
 const PLUGIN_ID = "dev-vinicius-andrade.herdr-allow-once";
 const TOGGLE_COMMAND = `${PLUGIN_ID}.toggle`;
 const TOGGLE_KEY = "prefix+a";
+const EDIT_KEY = "prefix+e";
+// herdr has no "open a plugin pane" keybind type (types: popup/pane/shell/
+// plugin_action). So the edit key is a `shell` command that asks herdr to open
+// our `config` pane entrypoint — path-stable across updates, unlike the pane's
+// generation-specific dist path.
+const EDIT_OPEN_CMD = `herdr plugin pane open --plugin ${PLUGIN_ID} --entrypoint config`;
 const INDICATOR_TOKEN = "allow_once";
 
 // ---- path resolution (mirrors herdr's own layout) --------------------------
@@ -70,6 +76,7 @@ interface PatchResult {
   backup: string | null;
   changed: boolean;
   keybinding: "added" | "already-ours" | "key-taken";
+  editKeybinding: "added" | "already-ours" | "key-taken";
   badge: "added" | "already-present" | "needs-manual";
 }
 
@@ -79,6 +86,14 @@ key = "${TOGGLE_KEY}"
 type = "plugin_action"
 command = "${TOGGLE_COMMAND}"
 description = "toggle herdr-allow-once (current space)"
+`;
+
+const EDIT_KEYBINDING_BLOCK = `
+[[keys.command]]
+key = "${EDIT_KEY}"
+type = "shell"
+command = "${EDIT_OPEN_CMD}"
+description = "edit herdr-allow-once rules"
 `;
 
 const SIDEBAR_BLOCK = `
@@ -91,9 +106,10 @@ rows = [
 ]
 `;
 
-/** True if the file already binds something to `prefix+a` (ours or not). */
-function keyAlreadyUsed(text: string): boolean {
-  return /\bkey\s*=\s*"prefix\+a"/i.test(text);
+/** True if the file already binds `key` to something (ours or not). */
+function keyAlreadyUsed(text: string, key: string): boolean {
+  const esc = key.replace(/[+]/g, "\\+");
+  return new RegExp(`\\bkey\\s*=\\s*"${esc}"`, "i").test(text);
 }
 
 function patchConfig(): PatchResult {
@@ -102,15 +118,26 @@ function patchConfig(): PatchResult {
   const original = existed ? readFileSync(path, "utf8") : "";
   let text = original;
 
-  // --- keybinding ---
+  // --- toggle keybinding (prefix+a) ---
   let keybinding: PatchResult["keybinding"];
   if (text.includes(TOGGLE_COMMAND)) {
     keybinding = "already-ours";
-  } else if (keyAlreadyUsed(text)) {
+  } else if (keyAlreadyUsed(text, TOGGLE_KEY)) {
     keybinding = "key-taken"; // don't steal a key the user already bound
   } else {
     text = ensureTrailingBlank(text) + KEYBINDING_BLOCK.trimStart() + "\n";
     keybinding = "added";
+  }
+
+  // --- edit-rules keybinding (prefix+e -> open the config pane) ---
+  let editKeybinding: PatchResult["editKeybinding"];
+  if (text.includes(EDIT_OPEN_CMD)) {
+    editKeybinding = "already-ours";
+  } else if (keyAlreadyUsed(text, EDIT_KEY)) {
+    editKeybinding = "key-taken";
+  } else {
+    text = ensureTrailingBlank(text) + EDIT_KEYBINDING_BLOCK.trimStart() + "\n";
+    editKeybinding = "added";
   }
 
   // --- sidebar badge --- (enabled by default; user deletes the row to hide it)
@@ -137,7 +164,7 @@ function patchConfig(): PatchResult {
     writeFileSync(path, text);
   }
 
-  return { path, existed, backup, changed, keybinding, badge };
+  return { path, existed, backup, changed, keybinding, editKeybinding, badge };
 }
 
 function ensureTrailingBlank(text: string): string {
@@ -269,15 +296,16 @@ function main(): void {
   const out: string[] = ["herdr-allow-once: setup"];
   out.push(`  config:    ${patch.path}${patch.existed ? "" : " (created)"}`);
   if (patch.backup) out.push(`  backup:    ${patch.backup}`);
-  out.push(
-    `  keybinding ${TOGGLE_KEY}: ${
-      patch.keybinding === "added"
-        ? "added"
-        : patch.keybinding === "already-ours"
+  const keyLine = (key: string, st: PatchResult["keybinding"], what: string) =>
+    `  keybinding ${key}: ${
+      st === "added"
+        ? `added (${what})`
+        : st === "already-ours"
           ? "already set"
-          : `NOT added — "${TOGGLE_KEY}" already bound to something else`
-    }`,
-  );
+          : `NOT added — "${key}" already bound to something else`
+    }`;
+  out.push(keyLine(TOGGLE_KEY, patch.keybinding, "toggle, current space"));
+  out.push(keyLine(EDIT_KEY, patch.editKeybinding, "edit rules"));
   out.push(
     `  badge:     ${
       patch.badge === "added"

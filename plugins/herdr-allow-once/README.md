@@ -203,9 +203,22 @@ It creates the starter `config.json` if you have none, then opens it in `$VISUAL
 / `$EDITOR` (falls back to `vi`, or `notepad` on Windows — set `$EDITOR` for
 anything else). **Edits apply live:** the watcher re-reads `config.json` when its
 mtime changes (checked each poll) and logs a `config_reloaded` event, so new
-rules take effect within a second — no restart. (Bind it to a key by adding a
-`[[keys.command]]` block for this entrypoint if your herdr build supports opening
-plugin panes from a keybinding.)
+rules take effect within a second — no restart.
+
+**Install binds `prefix+e`** to open this. herdr has no "open a plugin pane"
+keybind type (types are `popup`/`pane`/`shell`/`plugin_action`), so setup writes
+a `shell` keybind that runs the open command:
+
+```toml
+[[keys.command]]
+key = "prefix+e"
+type = "shell"
+command = "herdr plugin pane open --plugin dev-vinicius-andrade.herdr-allow-once --entrypoint config"
+description = "edit herdr-allow-once rules"
+```
+
+(Needs `herdr` on the server's PATH. If `prefix+e` is already bound, setup leaves
+it alone — bind another key to that command yourself.)
 
 ## Safety
 
