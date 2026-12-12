@@ -4,7 +4,7 @@ import { loadConfig } from "./config.js";
 import { PromptDetector } from "./detector.js";
 import { resolve as resolvePrompt } from "./approver.js";
 import { discoverSockets, sessionLabel, api } from "./herdr.js";
-import { isEnabled, writeRuntime, type Runtime, type Decision } from "./state.js";
+import { isSpaceEnabled, spaceKey, writeRuntime, type Runtime, type Decision } from "./state.js";
 
 const POLL_MS = Number(process.env.HERDR_ALLOW_ONCE_POLL_MS) || 600;
 
@@ -65,12 +65,14 @@ function main(): void {
   // No pane/process spawn: pushed over the socket the watcher already holds.
   const updateIndicator = (socket: string, workspaceIds: Array<string | undefined>) => {
     if (!config.showIndicator) return;
-    const on = isEnabled();
-    const value = on ? `● on${rt.answered ? ` ✓${rt.answered}` : ""}` : "○ off";
+    const session = sessionLabel(socket);
     const seen = new Set<string>();
     for (const ws of workspaceIds) {
       if (!ws || seen.has(ws)) continue;
       seen.add(ws);
+      // Per-space badge: this workspace's own on/off state, not a global one.
+      const on = isSpaceEnabled(spaceKey(session, ws));
+      const value = on ? `● on${rt.answered ? ` ✓${rt.answered}` : ""}` : "○ off";
       void api
         .workspaceReportMetadata(socket, ws, { [config.indicatorToken]: value }, POLL_MS * 5)
         .catch(() => {
@@ -79,7 +81,7 @@ function main(): void {
     }
   };
 
-  const handlePane = async (socket: string, pane: string) => {
+  const handlePane = async (socket: string, pane: string, workspaceId: string) => {
     const k = key(socket, pane);
     if (inFlight.has(k)) return;
     inFlight.add(k);
@@ -115,9 +117,9 @@ function main(): void {
       const detail = `${prompt.event?.tool ?? prompt.kind}${prompt.event?.argument ? " " + prompt.event.argument : ""}`;
       const paneLabel = `${session}:${pane}`;
 
-      if (!isEnabled()) {
+      if (!isSpaceEnabled(spaceKey(session, workspaceId))) {
         lastHandled.set(k, prompt.signature);
-        log({ event: "paused", session, pane, action: res.action, detail });
+        log({ event: "paused", session, pane, workspace: workspaceId, action: res.action, detail });
         record({ ts: new Date().toISOString(), pane: paneLabel, action: "paused", detail });
         writeRuntime(rt);
         return;
@@ -157,7 +159,7 @@ function main(): void {
         (a, b) => (b.agent_status === "blocked" ? 1 : 0) - (a.agent_status === "blocked" ? 1 : 0),
       );
       const present = new Set(ordered.map((p) => key(socket, p.pane_id)));
-      for (const p of ordered) void handlePane(socket, p.pane_id);
+      for (const p of ordered) void handlePane(socket, p.pane_id, p.workspace_id);
       for (const k of [...lastHandled.keys()]) {
         if (k.startsWith(socket + "\u0000") && !present.has(k)) lastHandled.delete(k);
       }

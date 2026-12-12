@@ -71,7 +71,7 @@ const KEYBINDING_BLOCK = `
 key = "${TOGGLE_KEY}"
 type = "plugin_action"
 command = "${TOGGLE_COMMAND}"
-description = "toggle herdr-allow-once"
+description = "toggle herdr-allow-once (current space)"
 `;
 
 const SIDEBAR_BLOCK = `

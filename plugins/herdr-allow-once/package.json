@@ -1,12 +1,12 @@
 {
   "name": "herdr-allow-once",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "herdr plugin: auto-answer Claude Code permission prompts with 'allow once'.",
   "type": "commonjs",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test dist/rules.test.js dist/detector.test.js",
+    "test": "node --test dist/rules.test.js dist/detector.test.js dist/state.test.js",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "engines": {

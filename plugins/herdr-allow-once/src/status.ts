@@ -1,16 +1,21 @@
 import { loadConfig } from "./config.js";
-import { isEnabled, readRuntime } from "./state.js";
+import { readPause, readRuntime } from "./state.js";
 
 /** `herdr plugin action invoke ...status` — print watcher + config state. */
 function main(): void {
-  const on = isEnabled();
+  const pause = readPause();
   const rt = readRuntime();
   const fresh = rt ? Date.now() - rt.lastPollTs < 3000 : false;
   const { config, rules, seededFrom } = loadConfig();
 
   const out: string[] = [];
   out.push(`herdr-allow-once`);
-  out.push(`  state:     ${on ? "ON" : "OFF (paused)"}`);
+  const stateLine = pause.global
+    ? "OFF (all spaces paused)"
+    : pause.spaces.length
+      ? `ON — paused spaces: ${pause.spaces.join(", ")}`
+      : "ON (all spaces active)";
+  out.push(`  state:     ${stateLine}`);
   out.push(
     `  watcher:   ${!rt ? "not started" : fresh ? `running (pid ${rt.pid})` : "stale/stopped"}`,
   );
