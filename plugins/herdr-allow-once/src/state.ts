@@ -136,3 +136,70 @@ export function writeRuntime(rt: Runtime, dir = stateDir()): void {
     /* best effort */
   }
 }
+
+/**
+ * A distinct permission prompt the watcher has seen, kept so the config panel
+ * can offer "always allow / deny / ask" from what actually happened — the user
+ * never hand-writes a pattern. Written by the watcher, read by the panel.
+ * De-duplicated by tool+argument (or signature when the prompt has no tool
+ * event), newest first, capped.
+ */
+export interface SeenPrompt {
+  /** "" when the prompt didn't parse into a tool event (e.g. multi-choice). */
+  tool: string;
+  argument: string;
+  kind: string;
+  signature: string;
+  firstTs: string;
+  lastTs: string;
+  count: number;
+  /** What the watcher did last time: allow | deny | skip | paused | dry-run. */
+  disposition: string;
+  decision: string | null;
+}
+
+const MAX_SEEN = 50;
+const seenFile = (dir = stateDir()) => join(dir, "recent-prompts.json");
+
+function seenKey(tool: string, argument: string, signature: string): string {
+  return tool ? `${tool}\u0000${argument}` : `sig:${signature}`;
+}
+
+export function readSeenPrompts(dir = stateDir()): SeenPrompt[] {
+  const f = seenFile(dir);
+  if (!existsSync(f)) return [];
+  try {
+    const j = JSON.parse(readFileSync(f, "utf8")) as unknown;
+    return Array.isArray(j) ? (j as SeenPrompt[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Record (or bump) a seen prompt. Keeps the newest entry per key at the front,
+ * updates count + lastTs + disposition on repeats, and caps the list.
+ */
+export function recordSeenPrompt(
+  p: Pick<SeenPrompt, "tool" | "argument" | "kind" | "signature" | "disposition" | "decision">,
+  dir = stateDir(),
+): void {
+  const list = readSeenPrompts(dir);
+  const key = seenKey(p.tool, p.argument, p.signature);
+  const now = new Date().toISOString();
+  const idx = list.findIndex((e) => seenKey(e.tool, e.argument, e.signature) === key);
+  let entry: SeenPrompt;
+  if (idx >= 0) {
+    const prev = list[idx]!;
+    entry = { ...prev, ...p, firstTs: prev.firstTs, lastTs: now, count: prev.count + 1 };
+    list.splice(idx, 1);
+  } else {
+    entry = { ...p, firstTs: now, lastTs: now, count: 1 };
+  }
+  list.unshift(entry);
+  try {
+    writeFileSync(seenFile(dir), JSON.stringify(list.slice(0, MAX_SEEN)));
+  } catch {
+    /* best effort */
+  }
+}

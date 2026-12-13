@@ -191,21 +191,33 @@ Env quick-toggles: `HERDR_ALLOW_ONCE_DRYRUN=1`, `HERDR_ALLOW_ONCE_DISABLE=1`,
 `HERDR_ALLOW_ONCE_DEFAULT=ask`, `HERDR_ALLOW_ONCE_RECOMMENDED=1`,
 `HERDR_ALLOW_ONCE_POLL_MS=600`.
 
-### Edit the rules from the TUI (0.6.0)
+### Config panel — no pattern-writing (0.9.0)
 
-Open the rules in your editor in a herdr split pane — no hunting for the file:
+Open the interactive panel in a herdr split pane:
 
 ```bash
 herdr plugin pane open --plugin dev-vinicius-andrade.herdr-allow-once --entrypoint config
 ```
 
-It creates the starter `config.json` if you have none, then opens it in `$VISUAL`
-/ `$EDITOR` (falls back to `vi`, or `notepad` on Windows — set `$EDITOR` for
-anything else). **Edits apply live:** the watcher re-reads `config.json` when its
-mtime changes (checked each poll) and logs a `config_reloaded` event, so new
-rules take effect within a second — no restart.
+You never hand-write a rule. The watcher records every permission prompt it
+sees (tool + exact target), and the panel turns any of them into a rule:
 
-**Install binds `prefix+e`** to open this. herdr has no "open a plugin pane"
+- **Recent prompts** — pick a prompt you've seen (e.g. `Edit docs/some_file.md`),
+  press for **always allow / always deny / ask me / allow-once**, then choose how
+  broad from a generated menu — e.g. for `git push origin main`:
+  `Bash(git push origin main)` · `Bash(git push *)` · `Bash(git *)` · `Bash`.
+  The matching rule is written for you.
+- **Rules** — list your rules (seeded ones marked read-only); `x` removes one.
+- **Add a custom rule** — for something not yet seen: pick a tool, a decision,
+  then an optional glob. Still no regex.
+- **Toggles** — auto-accept for this space (`t`) and `acceptRecommended` (`r`).
+
+Keys: `↑↓`/`j`/`k` move, `enter` select, `esc` back, `q` quit. Every change
+writes `config.json`, which the watcher **hot-reloads** within a poll (logs a
+`config_reloaded` event) — no restart. To edit the raw file in `$VISUAL` /
+`$EDITOR` instead, set `HERDR_ALLOW_ONCE_RAW_EDIT=1` before opening the pane.
+
+**Install binds `prefix+e`** to open the panel. herdr has no "open a plugin pane"
 keybind type (types are `popup`/`pane`/`shell`/`plugin_action`), so setup writes
 a `shell` keybind that runs the open command:
 
