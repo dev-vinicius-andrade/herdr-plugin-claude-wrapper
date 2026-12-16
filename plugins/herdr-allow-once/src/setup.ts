@@ -1,15 +1,18 @@
 import { spawn } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { STARTER_CONFIG } from "./config.js";
-import { ensureKeyDescription } from "./tomlpatch.js";
+import { ensureKeyDescription, retargetKeyCommand } from "./tomlpatch.js";
+import { launcherFileName, launcherScript, launcherCommand, isLauncherCommand } from "./launcher.js";
 
 /**
  * Install-time setup. Runs as the last `[[build]]` step (so it executes in the
@@ -31,10 +34,11 @@ const PLUGIN_ID = "dev-vinicius-andrade.herdr-allow-once";
 const TOGGLE_COMMAND = `${PLUGIN_ID}.toggle`;
 const TOGGLE_KEY = "prefix+a";
 const EDIT_KEY = "prefix+e";
-// herdr has no "open a plugin pane" keybind type (types: popup/pane/shell/
-// plugin_action). So the edit key is a `shell` command that asks herdr to open
-// our `config` pane entrypoint — path-stable across updates, unlike the pane's
-// generation-specific dist path.
+// Up to 0.10.1 the panel keys were `shell` commands asking herdr to open our
+// manifest pane (`herdr plugin pane open …`). herdr starts that pane with the
+// server's PATH, where `node` is often missing under fnm/nvm/volta, so the keys
+// did nothing. They are now `pane` commands running a launcher that knows
+// node's absolute path (launcher.ts). These two strings identify the old form.
 const EDIT_OPEN_CMD = `herdr plugin pane open --plugin ${PLUGIN_ID} --entrypoint config`;
 const MISSED_KEY = "prefix+m";
 const MISSED_OPEN_CMD = `herdr plugin pane open --plugin ${PLUGIN_ID} --entrypoint missed`;
@@ -83,8 +87,8 @@ interface PatchResult {
   backup: string | null;
   changed: boolean;
   keybinding: "added" | "already-ours" | "key-taken";
-  editKeybinding: "added" | "already-ours" | "key-taken";
-  missedKeybinding: "added" | "already-ours" | "key-taken";
+  editKeybinding: "added" | "already-ours" | "key-taken" | "updated";
+  missedKeybinding: "added" | "already-ours" | "key-taken" | "updated";
   /** Keys of ours that had no description (bound by an older version) and got one. */
   described: string[];
   badge: "added" | "already-present" | "needs-manual";
@@ -98,21 +102,35 @@ command = "${TOGGLE_COMMAND}"
 description = "${TOGGLE_DESCRIPTION}"
 `;
 
-const EDIT_KEYBINDING_BLOCK = `
-[[keys.command]]
-key = "${EDIT_KEY}"
-type = "shell"
-command = "${EDIT_OPEN_CMD}"
-description = "${EDIT_DESCRIPTION}"
+/** Keybind table that opens the panel through the launcher. */
+function panelBlock(key: string, command: string, description: string): string {
+  return `[[keys.command]]
+key = "${key}"
+type = "pane"
+command = ${JSON.stringify(command)}
+description = "${description}"
 `;
+}
 
-const MISSED_KEYBINDING_BLOCK = `
-[[keys.command]]
-key = "${MISSED_KEY}"
-type = "shell"
-command = "${MISSED_OPEN_CMD}"
-description = "${MISSED_DESCRIPTION}"
-`;
+/** Write the launcher (see launcher.ts) and return its path. */
+function writeLauncher(): string {
+  const dir = configDir();
+  const path = join(dir, launcherFileName(process.platform));
+  let node = process.execPath;
+  try {
+    // fnm/nvm hand out per-shell or switchable links; the target outlives them.
+    node = realpathSync(process.execPath);
+  } catch {
+    /* keep execPath */
+  }
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    path,
+    launcherScript(process.platform, { node, pluginRoot: resolve(pluginRoot), configDir: dir, stateDir: stateDir() }),
+  );
+  if (process.platform !== "win32") chmodSync(path, 0o755);
+  return path;
+}
 
 const SIDEBAR_BLOCK = `
 # herdr-allow-once badge. Delete this [ui.sidebar.spaces] block (or just the
@@ -147,34 +165,31 @@ function patchConfig(): PatchResult {
     keybinding = "added";
   }
 
-  // --- edit-rules keybinding (prefix+e -> open the config pane) ---
-  let editKeybinding: PatchResult["editKeybinding"];
-  if (text.includes(EDIT_OPEN_CMD)) {
-    editKeybinding = "already-ours";
-  } else if (keyAlreadyUsed(text, EDIT_KEY)) {
-    editKeybinding = "key-taken";
-  } else {
-    text = ensureTrailingBlank(text) + EDIT_KEYBINDING_BLOCK.trimStart() + "\n";
-    editKeybinding = "added";
-  }
-
-  // --- missed-prompts keybinding (prefix+m -> open the panel on that list) ---
-  let missedKeybinding: PatchResult["missedKeybinding"];
-  if (text.includes(MISSED_OPEN_CMD)) {
-    missedKeybinding = "already-ours";
-  } else if (keyAlreadyUsed(text, MISSED_KEY)) {
-    missedKeybinding = "key-taken";
-  } else {
-    text = ensureTrailingBlank(text) + MISSED_KEYBINDING_BLOCK.trimStart() + "\n";
-    missedKeybinding = "added";
-  }
+  // --- panel keybindings (prefix+e rules, prefix+m missed prompts) ---
+  const launcher = writeLauncher();
+  const isMissed = (c: string) => c === MISSED_OPEN_CMD || (isLauncherCommand(c) && /\smissed$/.test(c));
+  const isEdit = (c: string) => c === EDIT_OPEN_CMD || (isLauncherCommand(c) && !/\smissed$/.test(c));
+  const panelKey = (key: string, isOurs: (c: string) => boolean, command: string, description: string) => {
+    const r = retargetKeyCommand(text, isOurs, "pane", command);
+    if (r.found > 0) {
+      text = r.text;
+      return r.changed ? "updated" : "already-ours";
+    }
+    if (keyAlreadyUsed(text, key)) return "key-taken";
+    text = ensureTrailingBlank(text) + panelBlock(key, command, description) + "\n";
+    return "added";
+  };
+  const editCommand = launcherCommand(process.platform, launcher);
+  const missedCommand = launcherCommand(process.platform, launcher, "missed");
+  const editKeybinding: PatchResult["editKeybinding"] = panelKey(EDIT_KEY, isEdit, editCommand, EDIT_DESCRIPTION);
+  const missedKeybinding: PatchResult["missedKeybinding"] = panelKey(MISSED_KEY, isMissed, missedCommand, MISSED_DESCRIPTION);
 
   // --- descriptions for bindings of ours written by a version that set none ---
   const described: string[] = [];
   for (const [key, command, description] of [
     [TOGGLE_KEY, TOGGLE_COMMAND, TOGGLE_DESCRIPTION],
-    [EDIT_KEY, EDIT_OPEN_CMD, EDIT_DESCRIPTION],
-    [MISSED_KEY, MISSED_OPEN_CMD, MISSED_DESCRIPTION],
+    [EDIT_KEY, editCommand, EDIT_DESCRIPTION],
+    [MISSED_KEY, missedCommand, MISSED_DESCRIPTION],
   ] as const) {
     const r = ensureKeyDescription(text, command, description);
     if (r.added) {
@@ -339,13 +354,15 @@ function main(): void {
   const out: string[] = ["herdr-allow-once: setup"];
   out.push(`  config:    ${patch.path}${patch.existed ? "" : " (created)"}`);
   if (patch.backup) out.push(`  backup:    ${patch.backup}`);
-  const keyLine = (key: string, st: PatchResult["keybinding"], what: string) =>
+  const keyLine = (key: string, st: PatchResult["editKeybinding"], what: string) =>
     `  keybinding ${key}: ${
       st === "added"
         ? `added (${what})`
         : st === "already-ours"
           ? "already set"
-          : `NOT added — "${key}" already bound to something else`
+          : st === "updated"
+            ? `updated (${what}; now starts node by its full path)`
+            : `NOT added — "${key}" already bound to something else`
     }`;
   out.push(keyLine(TOGGLE_KEY, patch.keybinding, "toggle, current space"));
   out.push(keyLine(EDIT_KEY, patch.editKeybinding, "edit rules"));
@@ -378,7 +395,7 @@ function main(): void {
     }`,
   );
   if (patch.changed) {
-    out.push("  → relaunch herdr (or Ctrl+B Shift+R) to load the keybinding/badge.");
+    out.push("  → run `herdr server reload-config` (or Ctrl+B Shift+R, or relaunch herdr) to load the keybinding/badge.");
   }
   process.stdout.write(out.join("\n") + "\n");
 }
