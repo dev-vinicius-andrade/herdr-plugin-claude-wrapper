@@ -117,3 +117,34 @@ test("recommended does not override the Yes/No allow-once path", () => {
   const r = resolve(prompt({ recommendedNum: 2 }), cfg({ acceptRecommended: true }), NO_RULES);
   assert.equal(r.optionNum, 1);
 });
+
+// --- defaultAllow ---
+
+const whitelist = (over: Partial<HerdrConfig> = {}) => cfg({ defaultDecision: "ask", ...over });
+const readPrompt = prompt({ event: { tool: "Read", argument: "/etc/hosts" } });
+const editPrompt = prompt({ kind: "edit", event: { tool: "Edit", argument: "src/app.ts" } });
+const writePrompt = prompt({ kind: "edit", event: { tool: "Write", argument: "src/new.ts" } });
+
+test("whitelist mode: Read / Edit / Write are allowed by default", () => {
+  for (const p of [readPrompt, editPrompt, writePrompt]) {
+    const r = resolve(p, whitelist(), NO_RULES);
+    assert.equal(r.action, "allow");
+    assert.equal(r.optionNum, 1);
+  }
+});
+
+test("whitelist mode: a command is still left to the human", () => {
+  assert.equal(resolve(prompt(), whitelist(), NO_RULES).action, "skip");
+});
+
+test("deny / ask rules win over defaultAllow", () => {
+  const ask = resolve(editPrompt, whitelist(), { allow: [], deny: [], ask: ["Edit(src/*)"] });
+  assert.equal(ask.action, "skip");
+  const deny = resolve(readPrompt, whitelist(), { allow: [], ask: [], deny: ["Read(/etc/*)"] });
+  assert.equal(deny.action, "deny");
+});
+
+test("defaultAllow: [] turns it off; a disabled prompt kind is respected", () => {
+  assert.equal(resolve(readPrompt, whitelist({ defaultAllow: [] }), NO_RULES).action, "skip");
+  assert.equal(resolve(editPrompt, whitelist({ promptKinds: ["tool"] }), NO_RULES).action, "skip");
+});

@@ -159,20 +159,61 @@ function extractCommand(region: string): string {
   return parts.length > 1 ? parts[parts.length - 1]! : "";
 }
 
+const EDIT_WORDING = /make this edit|apply this (?:edit|change)/i;
+/** "Edit file" / "Create file" / "Write file" opening a line (box chars aside). */
+const FILE_HEADER = /^[\s│|─-╿-]*(?:Edit|Create|Write) file\b/gim;
+/** "Read file" on a line of its own (box chars aside). */
+const READ_HEADER = /^[\s│|─-╿-]*Read file[\s│|─-╿-]*$/gim;
+
+/** Index of the last match of a global regex in `s`, -1 when none. */
+function lastIndex(s: string, re: RegExp): number {
+  let at = -1;
+  for (const m of s.matchAll(re)) at = m.index ?? at;
+  return at;
+}
+
+/**
+ * Path of a read prompt, from the text starting at its header: the `Read(path)`
+ * call when shown, else the first line after "Read file" that is not a separator.
+ */
+function extractReadPath(fromHeader: string): string {
+  const call = fromHeader.match(/\bRead\(([^)\r\n]+)\)/);
+  if (call) return (call[1] ?? "").trim();
+  const rest = fromHeader.replace(/^[^\r\n]*Read file/, "");
+  for (const raw of rest.split(/\r?\n/)) {
+    const line = raw.replace(DASHRUN, " ").replace(/[│|]/g, " ").trim();
+    if (line) return line;
+  }
+  return "";
+}
+
 /**
  * Classify by the QUESTION wording (header-independent — the box header often
  * scrolls out of the tail window) and best-effort extract the tool + argument.
  */
 function classify(tail: string): { kind: PromptKind; event: ToolEvent | null } {
-  const qIdx = tail.search(QUESTION);
+  // Anchor on the LAST question: an older or quoted prompt may sit further up.
+  // Everything before it is searched for headers, on purpose: a command header
+  // anywhere above makes this a command (see below), which errs toward asking.
+  const qIdx = lastIndex(tail, new RegExp(QUESTION.source, "gi"));
   const region = qIdx > 0 ? tail.slice(0, qIdx) : tail;
   const qText = qIdx >= 0 ? tail.slice(qIdx, qIdx + 80) : "";
+  const afterQ = qIdx >= 0 ? tail.slice(qIdx) : "";
 
-  // Edit / write prompts.
-  if (/make this edit|apply this (?:edit|change)/i.test(qText) || /Edit file|Create file|Write file/i.test(region)) {
+  const editEvent = (): { kind: PromptKind; event: ToolEvent } => {
     const f = region.match(/([^\s│|"'`]+\.[A-Za-z0-9]+)(?=[\s│|"'`]*$)/m) ?? region.match(/([^\s│|"'`]+\.[A-Za-z0-9]+)/);
-    return { kind: "edit", event: { tool: "Edit", argument: f ? (f[1] ?? "") : "" } };
-  }
+    // Creating / overwriting a whole file is the Write tool. `Edit` rules still
+    // cover it (see ruleMatches), as they do in Claude Code.
+    const isWrite =
+      /want to (?:create|overwrite|write)\b/i.test(qText) ||
+      (!EDIT_WORDING.test(qText) &&
+        lastIndex(region, /(?:Create|Write) file/gi) > lastIndex(region, /Edit file/gi));
+    return { kind: "edit", event: { tool: isWrite ? "Write" : "Edit", argument: f ? (f[1] ?? "") : "" } };
+  };
+
+  // Edit / write, by the question the TUI itself words. The diff above it is
+  // file content and may say anything, so this is checked before any header.
+  if (EDIT_WORDING.test(qText) || /want to (?:create|overwrite|write)\b/i.test(qText)) return editEvent();
 
   // Folder-trust prompt — never auto-answerable as a tool.
   if (/trust (?:the files|this folder)/i.test(qText) || /trust the files in this folder/i.test(region)) {
@@ -181,6 +222,21 @@ function classify(tail: string): { kind: PromptKind; event: ToolEvent | null } {
 
   // "Do you want to proceed?" == tool/command confirmation.
   const toolM = region.match(/\b(Bash|PowerShell|Shell|Zsh)\b\s*command/i);
+
+  // From here on headers decide, and a command header always wins: a command
+  // can print any text, including a line that looks like another tool's header,
+  // and must never be taken for a file edit or read.
+  if (!toolM) {
+    if (lastIndex(region, FILE_HEADER) >= 0) return editEvent();
+
+    // File read: its header on a line of its own, plus the "allow reading from
+    // … during this session" option only the read prompt offers.
+    const readAt = lastIndex(region, READ_HEADER);
+    if (readAt >= 0 && /\ballow reading\b/i.test(afterQ)) {
+      return { kind: "tool", event: { tool: "Read", argument: extractReadPath(region.slice(readAt)) } };
+    }
+  }
+
   if (qIdx >= 0 || toolM) {
     const tool = toolM ? normalizeTool(toolM[1] ?? "") : "Bash";
     return { kind: "tool", event: { tool, argument: extractCommand(region) } };

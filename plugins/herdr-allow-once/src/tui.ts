@@ -91,6 +91,12 @@ function dispositionFor(p: SeenPrompt): string {
   if (d === "deny") return `${red}deny${reset}`;
   if (d === "ask") return `${yellow}ask${reset}`;
   if (d === "allow") return `${green}allow${reset}`;
+  if (
+    config.defaultDecision !== "allow" &&
+    evaluate(ev, { allow: config.defaultAllow ?? [], deny: [], ask: [] }) === "allow"
+  ) {
+    return `${dim}once (defaultAllow)${reset}`;
+  }
   return config.defaultDecision === "allow" ? `${dim}once (default)${reset}` : `${yellow}${config.defaultDecision}${reset}`;
 }
 
@@ -142,6 +148,7 @@ function renderMenu(): void {
   const scope = SESSION && WS ? "this space" : "global";
   out(`  auto-accept (${scope}): ${on ? `${green}${bold}ON${reset}` : `${red}${bold}OFF${reset}`}   ${dim}[t] toggle${reset}`);
   out(`  acceptRecommended:    ${config.acceptRecommended ? `${green}ON${reset}` : `${dim}off${reset}`}   ${dim}[r] toggle${reset}`);
+  out(`  always allowed:       ${dim}${(config.defaultAllow ?? []).join(", ") || "none"}  (defaultAllow; deny/ask rules win)${reset}`);
   out();
   const items = [
     "Recent prompts — turn one into a rule",

@@ -14,7 +14,11 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.9.1)
+## herdr plugin — install (v0.9.2)
+
+**New in 0.9.2:**
+- **Read and Edit allowed by default** — new `defaultAllow` (`["Read", "Edit"]`) keeps file reads and edits flowing even in whitelist mode; `deny` / `ask` rules still win, `[]` turns it off.
+- **Read / Write recognised** — a read prompt is matched as `Read(path)` instead of `Bash`, file creation as `Write`; an `Edit` rule covers both edit and creation.
 
 **New in 0.9.1 (safety):**
 - **Only live prompts are answered** — prompt-like text that is not the last thing in a pane (a `cat` of a log, an old transcript) is left alone, and the pane is re-read right before keys are sent.

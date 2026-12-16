@@ -20,6 +20,12 @@ export interface HerdrConfig {
 
   /** Decision when no rule matches. "allow" == allow once. */
   defaultDecision: Decision;
+  /**
+   * Rules allowed even when nothing else matches and defaultDecision is not
+   * "allow" (whitelist mode). Lowest precedence: any deny / ask / allow rule,
+   * yours or seeded, is consulted first. Set to [] to turn off.
+   */
+  defaultAllow: string[];
   /** Which prompt kinds the watcher may auto-answer. */
   promptKinds: PromptKind[];
   /** Answer even when the prompt can't be parsed into a tool event. */
@@ -67,6 +73,7 @@ export const DEFAULT_CONFIG: HerdrConfig = {
   deny: [],
   ask: [],
   defaultDecision: "allow",
+  defaultAllow: ["Read", "Edit"],
   promptKinds: ["tool", "edit"],
   approveUnparseable: false,
   acceptRecommended: false,
@@ -166,13 +173,17 @@ export const STARTER_CONFIG = {
     "line (Bash/PowerShell) or the file path (Edit/Write/Read).",
     'Examples: "Bash(git *)", "Bash(npm *)", "Edit(*.md)", "Edit(*.env)".',
     'defaultDecision "allow" = auto-accept everything unmatched; "ask" = whitelist',
-    "mode. Also seeded from ~/.claude/settings.json. acceptRecommended: for a",
+    "mode. defaultAllow: tools accepted even in whitelist mode when no rule",
+    "matches (deny / ask still win); [] turns it off. An Edit rule also covers",
+    "file creation (Write). Also seeded from ~/.claude/settings.json.",
+    "acceptRecommended: for a",
     "multi-choice prompt that is not Yes/No, accept the option labelled",
     "(recommended) or (default); if none is labelled, it's left to you. Add",
     '"acceptCaretDefault": true to also accept the option the cursor starts on.',
     "Edits apply live — no restart.",
   ],
   defaultDecision: "allow",
+  defaultAllow: ["Read", "Edit"],
   allow: [] as string[],
   ask: [] as string[],
   deny: [] as string[],

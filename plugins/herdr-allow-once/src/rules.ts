@@ -56,7 +56,11 @@ export interface ToolEvent {
 }
 
 export function ruleMatches(rule: ParsedRule, ev: ToolEvent): boolean {
-  if (rule.tool.toLowerCase() !== ev.tool.toLowerCase()) return false;
+  const ruleTool = rule.tool.toLowerCase();
+  const evTool = ev.tool.toLowerCase();
+  // As in Claude Code, an `Edit` rule covers every file-editing tool.
+  const sameTool = ruleTool === evTool || (ruleTool === "edit" && evTool === "write");
+  if (!sameTool) return false;
   if (rule.pattern === null) return true;
   return globToRegExp(rule.pattern).test(ev.argument);
 }
