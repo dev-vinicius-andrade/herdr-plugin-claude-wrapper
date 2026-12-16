@@ -260,3 +260,46 @@ test("the command, not Claude's note under it, is the rule argument", () => {
     assert.equal(p.live, true);
   }
 });
+
+// --- file path of edit / write prompts (real captures) ---
+
+const OVERWRITE =
+  `Overwrite file · from the savvy-careful agent\r\n` +
+  `code\\backend\\Presentation\\BugTracker.Presentation.Api\\appsettings.json\r\n${DASH}\r\n` +
+  `  9   "Hosting": {\r\n 12 + },\r\n 13 + "Database": {\r\n 14 +   ArgumentNullException.ThrowIfNull(x);\r\n${DASH}\r\n` +
+  `Do you want to overwrite appsettings.json?\r\n❯ 1. Yes\r\n  2. No`;
+
+test("path is the line under the header, never a dotted name from the diff", () => {
+  const p = new PromptDetector().feed(OVERWRITE)!;
+  assert.equal(p.kind, "edit");
+  assert.equal(p.event?.tool, "Write");
+  assert.equal(
+    p.event?.argument,
+    "code\\backend\\Presentation\\BugTracker.Presentation.Api\\appsettings.json",
+  );
+});
+
+test("edit header with the path under it keeps the directory", () => {
+  const p = new PromptDetector().feed(
+    `Edit file\r\ncode/site/package.json\r\n${DASH}\r\n 3 -  "version": "1.0.0",\r\n 3 +  "version": "1.0.1",\r\n${DASH}\r\n` +
+      `Do you want to make this edit to package.json?\r\n❯ 1. Yes\r\n  2. Yes, allow all edits during this session (shift+tab)\r\n  3. No`,
+  )!;
+  assert.equal(p.event?.tool, "Edit");
+  assert.equal(p.event?.argument, "code/site/package.json");
+});
+
+test("header scrolled out: the file name the question states", () => {
+  const p = new PromptDetector().feed(
+    ` 70   ArgumentNullException.ThrowIfNull(role);\r\n 72 }\r\n${DASH}\r\n` +
+      `Do you want to create ProjectRole.cs?\r\n❯ 1. Yes\r\n  2. No\r\n↑ 32 more lines\r\nEsc to cancel · Tab to amend`,
+  )!;
+  assert.equal(p.event?.tool, "Write");
+  assert.equal(p.event?.argument, "ProjectRole.cs");
+});
+
+test("a path with spaces is kept whole", () => {
+  const p = new PromptDetector().feed(
+    `Create file\r\nC:\\My Docs\\notes final.md\r\n${DASH}\r\n 1 + hi\r\n${DASH}\r\nDo you want to create notes final.md?\r\n❯ 1. Yes\r\n  2. No`,
+  )!;
+  assert.equal(p.event?.argument, "C:\\My Docs\\notes final.md");
+});

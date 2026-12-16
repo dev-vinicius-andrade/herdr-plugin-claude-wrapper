@@ -14,7 +14,10 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.9.3)
+## herdr plugin — install (v0.9.4)
+
+**New in 0.9.4 (fix):**
+- **Edit / Write rules see the real file path** — the path is read from the prompt's header, not guessed from the diff, so `Edit(*.env)` or `Edit(src/*)` match the file being changed.
 
 **New in 0.9.3 (fixes):**
 - **Real prompts were skipped as stale** (0.9.1 regression) — the status line, background-agent list and notes Claude draws around a prompt no longer count against it.

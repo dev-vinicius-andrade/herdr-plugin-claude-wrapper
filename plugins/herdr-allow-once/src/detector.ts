@@ -198,10 +198,54 @@ function extractCommand(region: string): string {
 }
 
 const EDIT_WORDING = /make this edit|apply this (?:edit|change)/i;
-/** "Edit file" / "Create file" / "Write file" opening a line (box chars aside). */
-const FILE_HEADER = /^[\s│|─-╿-]*(?:Edit|Create|Write) file\b/gim;
+const WRITE_WORDING = /want to (?:create|overwrite|write)\b/i;
+/**
+ * "Edit file" / "Create file" / "Overwrite file" / "Write file" opening a line
+ * (box chars aside). Group 1 is the verb, group 2 the rest of the line. A diff
+ * line cannot match: it starts with a line number.
+ */
+const FILE_HEADER = /^[\s│|─-╿-]*(Edit|Update|Create|Overwrite|Write) file\b([^\r\n]*)/gim;
 /** "Read file" on a line of its own (box chars aside). */
 const READ_HEADER = /^[\s│|─-╿-]*Read file[\s│|─-╿-]*$/gim;
+
+/** Last match of a global regex in `s`, null when none. */
+function lastMatch(s: string, re: RegExp): RegExpMatchArray | null {
+  let last: RegExpMatchArray | null = null;
+  for (const m of s.matchAll(re)) last = m;
+  return last;
+}
+
+/**
+ * File of an edit / write prompt. The box is laid out as
+ *
+ *   Overwrite file · from the <name> agent
+ *   path\to\file.ext
+ *   ╌╌╌ <diff> ╌╌╌
+ *   Do you want to overwrite file.ext?
+ *
+ * so the path is the rest of the header line, or else the line right under it.
+ * It is never searched for in the diff, which is file content and full of
+ * dotted names. When the header has scrolled out of the buffer, the file name
+ * the question itself states is used.
+ */
+function extractFilePath(region: string, header: RegExpMatchArray | null, fromQuestion: string): string {
+  const tidy = (x: string) => x.replace(/[│|]/g, " ").replace(/\s+/g, " ").trim();
+  if (header) {
+    // "· from the savvy-careful agent" and the like are not part of the path.
+    const sameLine = tidy((header[2] ?? "").replace(/[·•].*$/, ""));
+    if (sameLine) return sameLine;
+    const below = region.slice((header.index ?? 0) + header[0].length).split(/\r?\n/).slice(1);
+    for (const raw of below) {
+      if (RULE_LINE.test(raw)) break; // reached the diff: no path line
+      const line = tidy(raw);
+      if (line) return line;
+    }
+  }
+  const asked = fromQuestion.match(
+    /Do you want to (?:make this edit to|apply this (?:edit|change) to|create|overwrite|write(?: to)?)\s+([^\r\n?]+)\?/i,
+  );
+  return asked ? tidy(asked[1] ?? "") : "";
+}
 
 /** Index of the last match of a global regex in `s`, -1 when none. */
 function lastIndex(s: string, re: RegExp): number {
@@ -239,19 +283,19 @@ function classify(tail: string): { kind: PromptKind; event: ToolEvent | null } {
   const afterQ = qIdx >= 0 ? tail.slice(qIdx) : "";
 
   const editEvent = (): { kind: PromptKind; event: ToolEvent } => {
-    const f = region.match(/([^\s│|"'`]+\.[A-Za-z0-9]+)(?=[\s│|"'`]*$)/m) ?? region.match(/([^\s│|"'`]+\.[A-Za-z0-9]+)/);
+    const header = lastMatch(region, FILE_HEADER);
+    const verb = (header?.[1] ?? "").toLowerCase();
     // Creating / overwriting a whole file is the Write tool. `Edit` rules still
     // cover it (see ruleMatches), as they do in Claude Code.
     const isWrite =
-      /want to (?:create|overwrite|write)\b/i.test(qText) ||
-      (!EDIT_WORDING.test(qText) &&
-        lastIndex(region, /(?:Create|Write) file/gi) > lastIndex(region, /Edit file/gi));
-    return { kind: "edit", event: { tool: isWrite ? "Write" : "Edit", argument: f ? (f[1] ?? "") : "" } };
+      WRITE_WORDING.test(qText) || (!EDIT_WORDING.test(qText) && verb !== "" && verb !== "edit" && verb !== "update");
+    const argument = extractFilePath(region, header, qIdx >= 0 ? tail.slice(qIdx) : "");
+    return { kind: "edit", event: { tool: isWrite ? "Write" : "Edit", argument } };
   };
 
   // Edit / write, by the question the TUI itself words. The diff above it is
   // file content and may say anything, so this is checked before any header.
-  if (EDIT_WORDING.test(qText) || /want to (?:create|overwrite|write)\b/i.test(qText)) return editEvent();
+  if (EDIT_WORDING.test(qText) || WRITE_WORDING.test(qText)) return editEvent();
 
   // Folder-trust prompt — never auto-answerable as a tool.
   if (/trust (?:the files|this folder)/i.test(qText) || /trust the files in this folder/i.test(region)) {
