@@ -14,7 +14,12 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.9.5)
+## herdr plugin — install (v0.10.0)
+
+**New in 0.10.0:**
+- **Analyzer** — a prompt left unanswered for 3 s is recorded with the reason (no rule, detection problem, multi-choice), a risk judgement and the pane text. **`prefix+m`** opens the list; from there add the exact allow rule, build a broader one, or view what the pane showed.
+- **`autoLearn`** (off by default) — let the analyzer add, by itself, the exact-command allow rule for a prompt it judges `safe` or `routine`. Never for unknown or risky commands, never a wildcard.
+- All of it is switched from the panel: `m` analyzer, `l` autoLearn, `c` keep pane text.
 
 **New in 0.9.5 (fixes):**
 - **Prompts no longer left waiting after the first answer** — an answered prompt still on screen 1.5 s later is answered again, which covers identical prompts queued back to back by agents and keys that never landed.

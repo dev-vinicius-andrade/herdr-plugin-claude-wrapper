@@ -230,6 +230,47 @@ the first, or one whose keys never landed. After 20 answers in a row to an
 unchanged prompt the watcher logs `gave_up` and leaves it to you. If a real
 prompt is ever skipped as stale, set `requireLivePrompt: false`.
 
+### Analyzer: prompts that were not answered
+
+When a prompt sits unanswered for 3 s, the watcher records it with the reason.
+`prefix+m` opens the list (also under the config panel's menu):
+
+| why | meaning |
+| --- | --- |
+| `no rule` | Nothing matched and the default is not allow. A rule fixes it. |
+| `stale?`, `unseen`, `no yes`, `stuck` | Detection problem: the prompt should have been answered. Open it, press `v` for the pane text, and report it. |
+| `choice` | Multi-choice prompt left to you (`acceptRecommended` / `acceptCaretDefault`). |
+| `error` | Sending the keys failed. |
+
+Prompts you asked to be asked about (an `ask` rule, the folder-trust prompt, a
+paused space) are not listed.
+
+Each entry gets a **risk** judged from the command text alone: `safe` (only
+reads or prints: `ls`, `grep`, `git status` …), `routine` (the project's build /
+test / lint / type-check), `risky` (deletes, overwrites, publishes, redirects
+into a file) or `unknown` (anything not positively recognised, which is never
+treated as safe). A chain is as risky as its worst part.
+
+In the detail screen: `a` adds the suggested allow rule (the exact command, no
+wildcard), `b` opens the rule builder for a broader, deny or ask rule, `v` shows
+the pane text, `x` dismisses.
+
+```jsonc
+"analyzer": true,        // record unanswered prompts        (panel: m)
+"captureMissed": true,   // keep their pane text, locally    (panel: c)
+"autoLearn": "off"       // "off" | "safe" | "routine"       (panel: l)
+```
+
+**`autoLearn`** lets the analyzer add that allow rule by itself, at once, for an
+unmatched prompt whose risk is within the chosen level, so the prompt is
+answered on the next poll. It only matters in whitelist mode (with the default
+`defaultDecision: "allow"` nothing is unmatched). It only ever adds the exact
+command, never for `unknown` or `risky`, never for a command containing `*`.
+Learned rules are ordinary rules: listed and removable under **Rules**.
+
+The pane text of a missed prompt can contain code from that pane. It stays in
+the plugin's state directory (`missed-prompts.json`, newest 30).
+
 ### Config panel — no pattern-writing (0.9.0)
 
 Open the interactive panel in a herdr split pane:

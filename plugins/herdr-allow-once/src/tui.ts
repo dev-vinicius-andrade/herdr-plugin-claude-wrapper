@@ -13,6 +13,7 @@ import {
   spaceKey,
   type SeenPrompt,
 } from "./state.js";
+import { readMissed, dismissMissed, clearMissed, missedKey, type MissedPrompt, type MissedCause } from "./missed.js";
 
 /**
  * Interactive config panel (the `config` pane entrypoint). The whole point is
@@ -38,7 +39,9 @@ const WS = process.env.HERDR_WORKSPACE_ID;
 
 const path = configFilePath();
 
-type Screen = "menu" | "recent" | "decide" | "breadth" | "rules" | "addtool" | "adddecision" | "addpattern";
+type Screen =
+  | "menu" | "recent" | "decide" | "breadth" | "rules" | "addtool" | "adddecision" | "addpattern"
+  | "missed" | "misseddetail" | "capture";
 
 interface UIState {
   screen: Screen;
@@ -52,6 +55,10 @@ interface UIState {
   input: string; // text buffer for addpattern
   // Flattened rules view for the rules screen (rebuilt each render).
   flat: Array<{ list: RuleList; rule: string; own: boolean }>;
+  /** Missed prompt open in the detail / capture screens. */
+  missed: MissedPrompt | null;
+  /** Where the rule-building flow returns to: the list it was started from. */
+  origin: "recent" | "missed";
 }
 
 const ui: UIState = {
@@ -64,6 +71,8 @@ const ui: UIState = {
   tool: "",
   input: "",
   flat: [],
+  missed: null,
+  origin: "recent",
 };
 
 const TOOLS = ["Bash", "PowerShell", "Edit", "Write", "Read", "WebFetch", "Fetch"];
@@ -72,6 +81,33 @@ const DISPOSITIONS: Array<{ key: RuleList; label: string; color: string }> = [
   { key: "deny", label: "always deny", color: red },
   { key: "ask", label: "ask me (leave to human)", color: yellow },
 ];
+
+/** Short tag + plain explanation for each reason a prompt went unanswered. */
+const CAUSE: Record<MissedCause, { tag: string; color: string; help: string }> = {
+  unmatched: { tag: "no rule", color: yellow, help: "No rule matched and the default is not allow. A rule fixes this." },
+  "not-live": { tag: "stale?", color: red, help: "Judged stale text, not a waiting prompt. Detection problem: report it with the capture. Workaround: requireLivePrompt false." },
+  "no-allow-option": { tag: "no yes", color: red, help: "Would have allowed, but found no allow-once option. Detection problem: report it with the capture." },
+  "deny-no-option": { tag: "no no", color: red, help: "A deny rule matched, but found no \"No\" option. Detection problem: report it with the capture." },
+  "caret-only": { tag: "choice", color: dim, help: "Multi-choice prompt where only the cursor marks an option. acceptCaretDefault would answer it." },
+  "no-recommended": { tag: "choice", color: dim, help: "Multi-choice prompt with no recommended option, or acceptRecommended is off." },
+  "gave-up": { tag: "stuck", color: red, help: "Answered repeatedly and the prompt never went away. Report it with the capture." },
+  "send-error": { tag: "error", color: red, help: "Sending the keys to the pane failed." },
+  undetected: { tag: "unseen", color: red, help: "Reads like a prompt, but nothing in it was recognised. Detection problem: report it with the capture." },
+};
+const RISK_COLOR: Record<string, string> = { safe: green, routine: cyan, unknown: yellow, risky: red };
+const LEARN_LEVELS = ["off", "safe", "routine"] as const;
+const LEARN_HELP: Record<string, string> = {
+  off: "only suggests",
+  safe: "adds rules for read-only commands and file reads",
+  routine: "also for build / test / lint / type-check",
+};
+
+function riskTag(m: MissedPrompt): string {
+  return m.risk ? `${RISK_COLOR[m.risk] ?? ""}${m.risk}${reset}` : `${dim}-${reset}`;
+}
+function secs(ms: number): string {
+  return ms >= 60000 ? `${Math.round(ms / 60000)}m` : `${Math.max(1, Math.round(ms / 1000))}s`;
+}
 
 function spaceOn(): boolean {
   if (SESSION && WS) return isSpaceEnabled(spaceKey(SESSION, WS));
@@ -149,15 +185,20 @@ function renderMenu(): void {
   out(`  auto-accept (${scope}): ${on ? `${green}${bold}ON${reset}` : `${red}${bold}OFF${reset}`}   ${dim}[t] toggle${reset}`);
   out(`  acceptRecommended:    ${config.acceptRecommended ? `${green}ON${reset}` : `${dim}off${reset}`}   ${dim}[r] toggle${reset}`);
   out(`  always allowed:       ${dim}${(config.defaultAllow ?? []).join(", ") || "none"}  (defaultAllow; deny/ask rules win)${reset}`);
+  out(`  analyzer:             ${config.analyzer ? `${green}ON${reset}` : `${dim}off${reset}`}   ${dim}[m] toggle · records prompts it did not answer, and why${reset}`);
+  out(`  autoLearn:            ${config.autoLearn === "off" ? `${dim}off${reset}` : `${green}${config.autoLearn}${reset}`}   ${dim}[l] cycle · ${LEARN_HELP[config.autoLearn] ?? ""}${reset}`);
+  out(`  keep pane text:       ${config.captureMissed ? `${green}ON${reset}` : `${dim}off${reset}`}   ${dim}[c] toggle · of missed prompts, for diagnosis${reset}`);
   out();
+  const missedCount = readMissed().length;
   const items = [
     "Recent prompts — turn one into a rule",
+    `Missed prompts — why it was not answered${missedCount ? `  ${yellow}(${missedCount})${reset}` : ""}`,
     "Rules — view / remove",
     "Add a custom rule",
     "Open config.json in $EDITOR",
   ];
   items.forEach((t, i) => row(ui.cursor === i, t));
-  footer("↑↓ move · enter select · t/r toggle · q quit");
+  footer("↑↓ move · enter select · t/r/m/l/c settings · q quit");
 }
 
 function renderRecent(): void {
@@ -175,6 +216,62 @@ function renderRecent(): void {
     row(ui.cursor === i, `${disp}${pad} ${String(p.count).padStart(3)}  ${label(p)}`);
   });
   footer("↑↓ move · enter decide · esc back · q quit");
+}
+
+function renderMissed(): void {
+  header("missed prompts");
+  const list = readMissed();
+  if (list.length === 0) {
+    const { config } = loadConfig();
+    out(`  ${dim}${config.analyzer ? "(none: every prompt seen was answered or left to you on purpose)" : "(analyzer is off: turn it on with [m] on the menu)"}${reset}`);
+    footer("esc back · q quit");
+    return;
+  }
+  out(`  ${dim}${"why".padEnd(8)} ${"risk".padEnd(8)} ${"x".padStart(3)} ${"wait".padStart(5)}  prompt${reset}`);
+  list.forEach((m, i) => {
+    const c = CAUSE[m.cause];
+    const why = `${c.color}${c.tag}${reset}${" ".repeat(Math.max(0, 8 - c.tag.length))}`;
+    const risk = `${riskTag(m)}${" ".repeat(Math.max(0, 8 - (m.risk ?? "-").length))}`;
+    const learned = m.learned ? ` ${green}[learned]${reset}` : "";
+    const what = m.tool ? `${m.tool}  ${m.argument}` : m.kind;
+    row(ui.cursor === i, `${why} ${risk} ${String(m.count).padStart(3)} ${secs(m.waitedMs).padStart(5)}  ${what}${learned}`);
+  });
+  footer("↑↓ move · enter details · x dismiss · C clear all · esc back · q quit");
+}
+
+function renderMissedDetail(): void {
+  const m = ui.missed!;
+  const c = CAUSE[m.cause];
+  header("missed prompt");
+  out(`  ${bold}${m.tool ? `${m.tool}  ${m.argument}` : m.kind}${reset}`);
+  out(`  ${dim}${m.session}:${m.pane} · seen ${m.count}x · waited up to ${secs(m.waitedMs)} · last ${m.lastTs}${reset}`);
+  out();
+  out(`  why:   ${c.color}${c.tag}${reset}  ${m.reason}`);
+  out(`         ${dim}${c.help}${reset}`);
+  if (m.risk) out(`  risk:  ${riskTag(m)}  ${dim}${m.riskWhy}${reset}`);
+  if (m.learned) out(`  rule:  ${green}${m.learned}${reset}  ${dim}added by autoLearn; remove it under Rules${reset}`);
+  else if (m.suggestion) out(`  rule:  ${m.suggestion}  ${dim}exact match, no wildcard${reset}`);
+  out();
+  const acts: string[] = [];
+  if (m.suggestion && !m.learned) acts.push("a add that allow rule");
+  if (m.tool) acts.push("b pick a broader / deny / ask rule");
+  if (m.capture) acts.push("v view pane text");
+  acts.push("x dismiss");
+  if (m.risk === "risky" && m.suggestion) out(`  ${red}Judged risky: read the command before allowing it.${reset}`);
+  footer(`${acts.join(" · ")} · esc back · q quit`);
+}
+
+function captureLines(): string[] {
+  return (ui.missed?.capture ?? "").split(/\r?\n/);
+}
+function renderCapture(): void {
+  header("pane text when it was missed");
+  const all = captureLines();
+  const rows = Math.max(5, (process.stdout.rows ?? 24) - 6);
+  const cols = Math.min(process.stdout.columns ?? 80, 160) - 2;
+  const top = Math.min(ui.cursor, Math.max(0, all.length - rows));
+  for (const l of all.slice(top, top + rows)) out(` ${trunc(l.replace(/\x1b\[[0-9;]*m/g, ""), cols)}`);
+  footer(`↑↓ scroll (${top + 1}-${Math.min(all.length, top + rows)} of ${all.length}) · esc back · q quit`);
 }
 
 function renderDecide(): void {
@@ -260,6 +357,9 @@ function render(): void {
   switch (ui.screen) {
     case "menu": return renderMenu();
     case "recent": return renderRecent();
+    case "missed": return renderMissed();
+    case "misseddetail": return renderMissedDetail();
+    case "capture": return renderCapture();
     case "decide": return renderDecide();
     case "breadth": return renderBreadth();
     case "rules": return renderRules();
@@ -282,8 +382,10 @@ function go(screen: Screen): void {
 }
 function countFor(screen: Screen): number {
   switch (screen) {
-    case "menu": return 4;
+    case "menu": return 5;
     case "recent": return readSeenPrompts().length;
+    case "missed": return readMissed().length;
+    case "capture": return captureLines().length;
     case "decide": return ui.prompt?.tool ? 4 : 0;
     case "breadth": return ui.cands.length;
     case "rules": return ui.flat.length;
@@ -295,7 +397,8 @@ function countFor(screen: Screen): number {
 function move(delta: number): void {
   const n = countFor(ui.screen);
   if (n === 0) return;
-  ui.cursor = (ui.cursor + delta + n) % n;
+  if (ui.screen === "capture") ui.cursor = Math.max(0, Math.min(n - 1, ui.cursor + delta));
+  else ui.cursor = (ui.cursor + delta + n) % n;
   draw();
 }
 
@@ -344,7 +447,8 @@ function onKey(str: string | undefined, key: readline.Key): void {
     // step back up the stack
     const back: Partial<Record<Screen, Screen>> = {
       recent: "menu", rules: "menu", addtool: "menu",
-      decide: "recent", breadth: "decide",
+      missed: "menu", misseddetail: "missed", capture: "misseddetail",
+      decide: ui.origin === "missed" ? "misseddetail" : "recent", breadth: "decide",
       adddecision: "addtool", addpattern: "adddecision",
     };
     const to = back[ui.screen];
@@ -355,6 +459,8 @@ function onKey(str: string | undefined, key: readline.Key): void {
   switch (ui.screen) {
     case "menu": return onMenuKey(name);
     case "recent": return onRecentKey(name);
+    case "missed": return onMissedKey(name, str);
+    case "misseddetail": return onMissedDetailKey(name);
     case "decide": return onDecideKey(name);
     case "breadth": return onBreadthKey(name);
     case "rules": return onRulesKey(name);
@@ -366,11 +472,57 @@ function onKey(str: string | undefined, key: readline.Key): void {
 function onMenuKey(name: string): void {
   if (name === "t") { setSpaceOn(!spaceOn()); return draw(); }
   if (name === "r") { const { config } = loadConfig(); setFlag(path!, "acceptRecommended", !config.acceptRecommended); return draw(); }
+  if (name === "m") { const { config } = loadConfig(); setFlag(path!, "analyzer", !config.analyzer); return draw(); }
+  if (name === "c") { const { config } = loadConfig(); setFlag(path!, "captureMissed", !config.captureMissed); return draw(); }
+  if (name === "l") {
+    const { config } = loadConfig();
+    const next = LEARN_LEVELS[(LEARN_LEVELS.indexOf(config.autoLearn) + 1) % LEARN_LEVELS.length]!;
+    setFlag(path!, "autoLearn", next);
+    toast(next === "off" ? "autoLearn off: rules are only suggested" : `autoLearn ${next}: ${LEARN_HELP[next]}, exact commands only`);
+    return draw();
+  }
   if (name !== "return") return;
-  if (ui.cursor === 0) return go("recent");
-  if (ui.cursor === 1) return go("rules");
-  if (ui.cursor === 2) return go("addtool");
-  if (ui.cursor === 3) return openEditor();
+  if (ui.cursor === 0) { ui.origin = "recent"; return go("recent"); }
+  if (ui.cursor === 1) return go("missed");
+  if (ui.cursor === 2) return go("rules");
+  if (ui.cursor === 3) return go("addtool");
+  if (ui.cursor === 4) return openEditor();
+}
+
+function onMissedKey(name: string, str: string | undefined): void {
+  const list = readMissed();
+  if (str === "C") { clearMissed(); toast("cleared"); ui.cursor = 0; return draw(); }
+  const m = list[ui.cursor];
+  if (!m) return;
+  if (name === "x") {
+    dismissMissed(missedKey(m));
+    ui.cursor = Math.max(0, Math.min(ui.cursor, list.length - 2));
+    return draw();
+  }
+  if (name !== "return") return;
+  ui.missed = m;
+  go("misseddetail");
+}
+
+function onMissedDetailKey(name: string): void {
+  const m = ui.missed!;
+  if (name === "x") { dismissMissed(missedKey(m)); toast("dismissed"); return go("missed"); }
+  if (name === "v" && m.capture) return go("capture");
+  if (name === "a" && m.suggestion && !m.learned) {
+    addRule(path!, "allow", m.suggestion);
+    dismissMissed(missedKey(m));
+    toast(`allow: ${m.suggestion}`);
+    return go("missed");
+  }
+  if (name === "b" && m.tool) {
+    // Hand over to the rule builder the recent-prompts screen uses.
+    ui.prompt = {
+      tool: m.tool, argument: m.argument, kind: m.kind, signature: m.signature,
+      firstTs: m.firstTs, lastTs: m.lastTs, count: m.count, disposition: "skip", decision: null,
+    };
+    ui.origin = "missed";
+    return go("decide");
+  }
 }
 
 function onRecentKey(name: string): void {
@@ -396,7 +548,7 @@ function onDecideKey(name: string): void {
   }
   // "allow once only"
   applyOnce(p);
-  go("recent");
+  go(ui.origin);
 }
 
 function onBreadthKey(name: string): void {
@@ -405,7 +557,8 @@ function onBreadthKey(name: string): void {
   if (!c) return;
   addRule(path!, ui.list, c.rule);
   toast(`${ui.list}: ${c.rule}`);
-  go("recent");
+  if (ui.origin === "missed" && ui.missed) dismissMissed(missedKey(ui.missed));
+  go(ui.origin);
 }
 
 function onRulesKey(name: string): void {
@@ -491,6 +644,8 @@ function main(): void {
   });
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+  // `… edit.js missed` (the prefix+m keybind) opens straight on the missed list.
+  if (process.argv.includes("missed")) ui.screen = "missed";
   draw();
 }
 
