@@ -34,8 +34,11 @@ const send = (
  *   1. folder-trust prompts are never auto-answered;
  *   2. a deny/ask rule (when the prompt parses into a tool event) always wins;
  *   3. the Yes/No permission path auto-answers "allow once" per defaultDecision;
- *   4. opt-in fallback: accept the TUI's recommended/default option, if one is
- *      marked — otherwise skip and leave it to the human.
+ *   4. opt-in fallback, multi-choice (non Yes/No) prompts only: accept the option
+ *      labelled recommended/default (or, with acceptCaretDefault, the one under
+ *      the cursor) — otherwise skip and leave it to the human.
+ *
+ * Before all of that, a prompt that is not the last thing in the pane is skipped.
  */
 export function resolve(
   prompt: DetectedPrompt,
@@ -43,6 +46,9 @@ export function resolve(
   rules: RuleSets,
 ): Resolution {
   if (!config.autoApprove) return SKIP("autoApprove=false");
+  if (config.requireLivePrompt && !prompt.live) {
+    return SKIP("prompt text is not the last thing in the pane (stale or quoted); left to human");
+  }
   if (prompt.kind === "trust") return SKIP("folder-trust: left to human");
 
   // Rule decision, only when the prompt parsed into a tool event.
@@ -67,7 +73,14 @@ export function resolve(
   }
 
   // --- opt-in: accept the recommended/default option ---
-  if (config.acceptRecommended && prompt.recommendedNum !== null) {
+  // Never for a Yes/No permission prompt: there the caret always sits on "Yes",
+  // so this path would approve every command the rules deliberately left to the
+  // human (whitelist mode, a disabled prompt kind).
+  const isYesNo = prompt.allowOnceNum !== null || prompt.denyNum !== null;
+  if (config.acceptRecommended && !isYesNo && prompt.recommendedNum !== null) {
+    if (prompt.recommendedSource !== "tag" && !config.acceptCaretDefault) {
+      return SKIP("option is marked only by the cursor, not as recommended; left to human");
+    }
     return send(
       "allow",
       prompt.recommendedNum,

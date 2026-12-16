@@ -32,6 +32,19 @@ export interface HerdrConfig {
    * deny/ask rules where the prompt parses into a tool event. Default false.
    */
   acceptRecommended: boolean;
+  /**
+   * With acceptRecommended: also accept an option marked only by the selection
+   * caret (`❯`), not by an explicit `(recommended)` / `(default)` label. The
+   * caret is just where the cursor starts, so this answers every multi-choice
+   * question with its first option. Default false.
+   */
+  acceptCaretDefault: boolean;
+  /**
+   * Only answer a prompt that is the last thing in the pane. Keeps the watcher
+   * from typing into a pane that merely displays prompt-like text (a `cat` of a
+   * log or README). Turn off only if real prompts are being skipped as stale.
+   */
+  requireLivePrompt: boolean;
 
   /** Override the herdr API socket path (else $HERDR_SOCKET_PATH / default). */
   socketPath: string | null;
@@ -57,6 +70,8 @@ export const DEFAULT_CONFIG: HerdrConfig = {
   promptKinds: ["tool", "edit"],
   approveUnparseable: false,
   acceptRecommended: false,
+  acceptCaretDefault: false,
+  requireLivePrompt: true,
   socketPath: null,
   dryRun: false,
   logFile: null,
@@ -151,9 +166,11 @@ export const STARTER_CONFIG = {
     "line (Bash/PowerShell) or the file path (Edit/Write/Read).",
     'Examples: "Bash(git *)", "Bash(npm *)", "Edit(*.md)", "Edit(*.env)".',
     'defaultDecision "allow" = auto-accept everything unmatched; "ask" = whitelist',
-    "mode. Also seeded from ~/.claude/settings.json. acceptRecommended: for a prompt",
-    "the Yes/No path can't answer, accept the option the TUI marks as default; if",
-    "none is marked, it's left to you. Edits apply live — no restart.",
+    "mode. Also seeded from ~/.claude/settings.json. acceptRecommended: for a",
+    "multi-choice prompt that is not Yes/No, accept the option labelled",
+    "(recommended) or (default); if none is labelled, it's left to you. Add",
+    '"acceptCaretDefault": true to also accept the option the cursor starts on.',
+    "Edits apply live — no restart.",
   ],
   defaultDecision: "allow",
   allow: [] as string[],

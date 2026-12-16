@@ -104,6 +104,40 @@ test("recommendedNum from literal (recommended) tag", () => {
   assert.equal(p.recommendedNum, 2);
 });
 
+test("recommendedSource tells a label from a bare cursor", () => {
+  assert.equal(new PromptDetector().feed(DECISION)!.recommendedSource, "caret");
+  const tagged = new PromptDetector().feed(
+    `Which approach?\r\n❯ 1. Rewrite\r\n  2. Patch in place (Recommended)\r\n  3. Skip`,
+  )!;
+  assert.equal(tagged.recommendedNum, 2); // the label wins over the cursor
+  assert.equal(tagged.recommendedSource, "tag");
+});
+
+test("a tag on a shared line belongs to its own option", () => {
+  const p = new PromptDetector().feed(`Do you want to proceed?> 1. Fast   2. Safe (recommended)   3. None`)!;
+  assert.equal(p.recommendedNum, 2);
+});
+
+test("live: prompt at the end of the buffer, hints and wrapped text allowed", () => {
+  assert.equal(new PromptDetector().feed(REAL_COLLAPSED)!.live, true);
+  assert.equal(new PromptDetector().feed(EDIT)!.live, true);
+  assert.equal(new PromptDetector().feed(DECISION)!.live, true);
+  const withFooter =
+    BASH_LINES + `\r\n     differently\r\n\r\n${RULE}\r\nEsc to cancel · Tab to amend\r\n`;
+  assert.equal(new PromptDetector().feed(withFooter)!.live, true);
+});
+
+test("not live: prompt text followed by a shell prompt or more output", () => {
+  assert.equal(new PromptDetector().feed(BASH_LINES + `\r\nuser@host:~/repo$ `)!.live, false);
+  assert.equal(new PromptDetector().feed(REAL_COLLAPSED + `\r\nPS C:\\repo> `)!.live, false);
+  assert.equal(new PromptDetector().feed(DECISION + `\r\nmore log output\r\n`)!.live, false);
+});
+
+test("live again when a fresh prompt follows a stale one", () => {
+  const p = new PromptDetector().feed(BASH_LINES + `\r\n$ claude\r\n` + BASH_LINES)!;
+  assert.equal(p.live, true);
+});
+
 test("no recommended marker -> recommendedNum null", () => {
   const p = new PromptDetector().feed(
     `Do you want to proceed?  1. Yes   2. Yes, allow all   3. No`,
