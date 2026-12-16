@@ -52,6 +52,25 @@ export interface HerdrConfig {
    */
   requireLivePrompt: boolean;
 
+  /**
+   * Record prompts the watcher did not answer (and why) so the panel can show
+   * them and suggest a rule. Local files only.
+   */
+  analyzer: boolean;
+  /**
+   * With the analyzer: keep the pane text of a missed prompt, for diagnosing a
+   * prompt that should have been answered. It can contain code from the pane;
+   * it stays in the plugin's state directory.
+   */
+  captureMissed: boolean;
+  /**
+   * Let the analyzer add an allow rule by itself for an unmatched prompt it
+   * judges harmless: "off" (only suggest), "safe" (read-only commands and file
+   * reads) or "routine" (also the project's build / test / lint / type-check).
+   * Only ever the exact command, never a wildcard.
+   */
+  autoLearn: "off" | "safe" | "routine";
+
   /** Override the herdr API socket path (else $HERDR_SOCKET_PATH / default). */
   socketPath: string | null;
   /** Detect + log but never send keys. */
@@ -79,6 +98,9 @@ export const DEFAULT_CONFIG: HerdrConfig = {
   acceptRecommended: false,
   acceptCaretDefault: false,
   requireLivePrompt: true,
+  analyzer: true,
+  captureMissed: true,
+  autoLearn: "off",
   socketPath: null,
   dryRun: false,
   logFile: null,
@@ -180,6 +202,8 @@ export const STARTER_CONFIG = {
     "multi-choice prompt that is not Yes/No, accept the option labelled",
     "(recommended) or (default); if none is labelled, it's left to you. Add",
     '"acceptCaretDefault": true to also accept the option the cursor starts on.',
+    "autoLearn: \"off\" | \"safe\" | \"routine\" — let the analyzer allow, by itself,",
+    "the exact command of an unmatched prompt it judges harmless (panel: [l]).",
     "Edits apply live — no restart.",
   ],
   defaultDecision: "allow",

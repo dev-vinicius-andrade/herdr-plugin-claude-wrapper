@@ -10,14 +10,32 @@ export interface Resolution {
   keystroke: string | null;
   decision: Decision | null;
   reason: string;
+  /** Why a prompt was skipped, machine-readable; null when it was answered. */
+  skip: SkipCode | null;
 }
 
-const SKIP = (reason: string): Resolution => ({
+/**
+ * Why the watcher left a prompt alone. The analyzer uses it to tell a prompt
+ * the user chose to be asked about from one that fell through.
+ */
+export type SkipCode =
+  | "disabled" // autoApprove=false
+  | "not-live" // prompt text is not a selector waiting for input
+  | "trust" // folder-trust, never auto-answered
+  | "rule-ask" // an ask rule matched: the user wants to be asked
+  | "deny-no-option" // deny rule matched but no "No" option was found
+  | "no-allow-option" // would allow, but no allow-once option was found
+  | "caret-only" // multi-choice, option marked only by the cursor
+  | "no-recommended" // multi-choice, nothing marked
+  | "unmatched"; // no rule matched and the default is not allow
+
+const SKIP = (skip: SkipCode, reason: string): Resolution => ({
   action: "skip",
   optionNum: null,
   keystroke: null,
   decision: null,
   reason,
+  skip,
 });
 
 const send = (
@@ -25,7 +43,7 @@ const send = (
   optionNum: number,
   decision: Decision | null,
   reason: string,
-): Resolution => ({ action, optionNum, keystroke: `${optionNum}\r`, decision, reason });
+): Resolution => ({ action, optionNum, keystroke: `${optionNum}\r`, decision, reason, skip: null });
 
 /**
  * Decide what to do about a detected prompt. Pure: no side effects.
@@ -45,20 +63,20 @@ export function resolve(
   config: HerdrConfig,
   rules: RuleSets,
 ): Resolution {
-  if (!config.autoApprove) return SKIP("autoApprove=false");
+  if (!config.autoApprove) return SKIP("disabled", "autoApprove=false");
   if (config.requireLivePrompt && !prompt.live) {
-    return SKIP("prompt text is not the last thing in the pane (stale or quoted); left to human");
+    return SKIP("not-live", "prompt text is not the last thing in the pane (stale or quoted); left to human");
   }
-  if (prompt.kind === "trust") return SKIP("folder-trust: left to human");
+  if (prompt.kind === "trust") return SKIP("trust", "folder-trust: left to human");
 
   // Rule decision, only when the prompt parsed into a tool event.
   const decision: Decision | null = prompt.event ? evaluate(prompt.event, rules) : null;
 
   if (decision === "deny") {
-    if (prompt.denyNum === null) return SKIP("deny, but no 'No' option detected");
+    if (prompt.denyNum === null) return SKIP("deny-no-option", "deny, but no 'No' option detected");
     return send("deny", prompt.denyNum, decision, `deny -> option ${prompt.denyNum}`);
   }
-  if (decision === "ask") return SKIP("rule says ask (leave to human)");
+  if (decision === "ask") return SKIP("rule-ask", "rule says ask (leave to human)");
 
   // --- Yes/No permission path (unchanged behaviour) ---
   const kindEnabled = config.promptKinds.includes(prompt.kind);
@@ -86,7 +104,7 @@ export function resolve(
   const isYesNo = prompt.allowOnceNum !== null || prompt.denyNum !== null;
   if (config.acceptRecommended && !isYesNo && prompt.recommendedNum !== null) {
     if (prompt.recommendedSource !== "tag" && !config.acceptCaretDefault) {
-      return SKIP("option is marked only by the cursor, not as recommended; left to human");
+      return SKIP("caret-only", "option is marked only by the cursor, not as recommended; left to human");
     }
     return send(
       "allow",
@@ -96,10 +114,15 @@ export function resolve(
     );
   }
 
-  if (allow && prompt.allowOnceNum === null) return SKIP("allow, but no allow-once option detected");
-  return SKIP(
-    config.acceptRecommended
-      ? "no option marked recommended; left to human"
-      : "no rule matched; left to human",
-  );
+  if (allow && prompt.allowOnceNum === null) return SKIP("no-allow-option", "allow, but no allow-once option detected");
+  // A multi-choice prompt has no tool event to match a rule against.
+  if (!isYesNo && prompt.event === null) {
+    return SKIP(
+      "no-recommended",
+      config.acceptRecommended
+        ? "no option marked recommended; left to human"
+        : "multi-choice prompt; left to human (acceptRecommended is off)",
+    );
+  }
+  return SKIP("unmatched", "no rule matched; left to human");
 }

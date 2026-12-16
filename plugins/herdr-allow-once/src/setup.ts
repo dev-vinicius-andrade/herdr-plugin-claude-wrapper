@@ -35,6 +35,8 @@ const EDIT_KEY = "prefix+e";
 // our `config` pane entrypoint — path-stable across updates, unlike the pane's
 // generation-specific dist path.
 const EDIT_OPEN_CMD = `herdr plugin pane open --plugin ${PLUGIN_ID} --entrypoint config`;
+const MISSED_KEY = "prefix+m";
+const MISSED_OPEN_CMD = `herdr plugin pane open --plugin ${PLUGIN_ID} --entrypoint missed`;
 const INDICATOR_TOKEN = "allow_once";
 
 // ---- path resolution (mirrors herdr's own layout) --------------------------
@@ -77,6 +79,7 @@ interface PatchResult {
   changed: boolean;
   keybinding: "added" | "already-ours" | "key-taken";
   editKeybinding: "added" | "already-ours" | "key-taken";
+  missedKeybinding: "added" | "already-ours" | "key-taken";
   badge: "added" | "already-present" | "needs-manual";
 }
 
@@ -94,6 +97,14 @@ key = "${EDIT_KEY}"
 type = "shell"
 command = "${EDIT_OPEN_CMD}"
 description = "edit herdr-allow-once rules"
+`;
+
+const MISSED_KEYBINDING_BLOCK = `
+[[keys.command]]
+key = "${MISSED_KEY}"
+type = "shell"
+command = "${MISSED_OPEN_CMD}"
+description = "herdr-allow-once: prompts it did not answer"
 `;
 
 const SIDEBAR_BLOCK = `
@@ -140,6 +151,17 @@ function patchConfig(): PatchResult {
     editKeybinding = "added";
   }
 
+  // --- missed-prompts keybinding (prefix+m -> open the panel on that list) ---
+  let missedKeybinding: PatchResult["missedKeybinding"];
+  if (text.includes(MISSED_OPEN_CMD)) {
+    missedKeybinding = "already-ours";
+  } else if (keyAlreadyUsed(text, MISSED_KEY)) {
+    missedKeybinding = "key-taken";
+  } else {
+    text = ensureTrailingBlank(text) + MISSED_KEYBINDING_BLOCK.trimStart() + "\n";
+    missedKeybinding = "added";
+  }
+
   // --- sidebar badge --- (enabled by default; user deletes the row to hide it)
   let badge: PatchResult["badge"];
   if (text.includes(`$${INDICATOR_TOKEN}`)) {
@@ -164,7 +186,7 @@ function patchConfig(): PatchResult {
     writeFileSync(path, text);
   }
 
-  return { path, existed, backup, changed, keybinding, editKeybinding, badge };
+  return { path, existed, backup, changed, keybinding, editKeybinding, missedKeybinding, badge };
 }
 
 function ensureTrailingBlank(text: string): string {
@@ -306,6 +328,7 @@ function main(): void {
     }`;
   out.push(keyLine(TOGGLE_KEY, patch.keybinding, "toggle, current space"));
   out.push(keyLine(EDIT_KEY, patch.editKeybinding, "edit rules"));
+  out.push(keyLine(MISSED_KEY, patch.missedKeybinding, "prompts it did not answer"));
   out.push(
     `  badge:     ${
       patch.badge === "added"

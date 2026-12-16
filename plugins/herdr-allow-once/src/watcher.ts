@@ -4,6 +4,9 @@ import { loadConfig, configFilePath, fileMtimeMs } from "./config.js";
 import { PromptDetector } from "./detector.js";
 import { resolve as resolvePrompt } from "./approver.js";
 import { discoverSockets, sessionLabel, api } from "./herdr.js";
+import { MissedTracker, causeOfSkip, looksLikeUnparsedPrompt, type Unanswered } from "./analyzer.js";
+import { recordMissed, updateMissedWait, type MissedCause } from "./missed.js";
+import { addRule } from "./configwrite.js";
 import {
   isSpaceEnabled,
   spaceKey,
@@ -61,7 +64,29 @@ function main(): void {
   // edit / command back to back, with no gap for a poll to notice) or one whose
   // keys never landed. Both are waiting for the same answer, so it is sent again.
   const sent = new Map<string, { signature: string; at: number; count: number }>();
+  // Per-pane signature of the skipped prompt last logged, so a prompt left to
+  // the human is logged once, not on every poll while it waits.
+  const skipLogged = new Map<string, string>();
   const inFlight = new Set<string>();
+
+  // Prompts the watcher is not answering: recorded with the reason for the
+  // panel, and (autoLearn) turned into an exact allow rule when harmless.
+  const tracker = new MissedTracker({
+    now: () => Date.now(),
+    record: (p) => recordMissed(p),
+    updateWait: (key, ms) => updateMissedWait(key, ms),
+    learn: (rule) => {
+      const path = configFilePath();
+      if (!path) return false;
+      try {
+        addRule(path, "allow", rule);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    log: (obj) => log(obj),
+  });
   // Per-socket up/down, so we log a transition once rather than every poll.
   const socketUp = new Map<string, boolean>();
 
@@ -110,10 +135,33 @@ function main(): void {
       const rd = await api.paneRead(socket, pane);
       const text = rd.read?.text ?? "";
       const prompt = new PromptDetector().feed(text);
+      const session = sessionLabel(socket);
+      const unanswered = (cause: MissedCause, reason: string, p: typeof prompt): void => {
+        const u: Unanswered = {
+          cause,
+          reason,
+          tool: p?.event?.tool ?? "",
+          argument: p?.event?.argument ?? "",
+          kind: p?.kind ?? "other",
+          // No parsed prompt: key on the question line so repeats collapse.
+          signature: p?.signature ?? `undetected:${(text.match(/Do you (?:want to|trust)[^\r\n]*/i) ?? [""])[0]}`,
+          session,
+          pane,
+          text,
+        };
+        tracker.unanswered(k, u, loaded.config);
+      };
       if (!prompt) {
         lastHandled.delete(k); // no prompt now -> a later one can be answered
         lastSeen.delete(k);
         sent.delete(k);
+        skipLogged.delete(k);
+        // Reads like a selector, but nothing in it was recognised: report it.
+        if (looksLikeUnparsedPrompt(text)) {
+          unanswered("undetected", "looks like a prompt, but no Yes/No options or marked option were recognised", null);
+        } else {
+          tracker.cleared(k);
+        }
         return;
       }
       // Anti half-render: a Yes/No prompt mid-draw may show "Yes" before "No".
@@ -123,7 +171,6 @@ function main(): void {
       if (looksYesNo && (prompt.allowOnceNum === null || prompt.denyNum === null)) return;
 
       const res = resolvePrompt(prompt, loaded.config, loaded.rules);
-      const session = sessionLabel(socket);
 
       // Prompt-like text that is not the last thing in the pane (a `cat` of a log
       // or README, an old transcript) is not a selector waiting for input: never
@@ -133,6 +180,7 @@ function main(): void {
           lastSeen.set(k, prompt.signature);
           log({ event: "not_live", session, pane, kind: prompt.kind, reason: res.reason });
         }
+        unanswered("not-live", res.reason, prompt);
         return;
       }
 
@@ -163,9 +211,32 @@ function main(): void {
             prior.count += 1;
             log({ event: "gave_up", session, pane, sends: MAX_SENDS, reason: "prompt still waiting after repeated answers; left to human" });
           }
+          unanswered("gave-up", `answered ${MAX_SENDS} times, prompt never went away`, prompt);
           return;
         }
       }
+      if (res.action === "skip") {
+        // Left to the human: log it once, then let the analyzer follow it.
+        if (skipLogged.get(k) !== prompt.signature) {
+          skipLogged.set(k, prompt.signature);
+          log({
+            event: "prompt",
+            session,
+            pane,
+            kind: prompt.kind,
+            tool: prompt.event?.tool,
+            arg: prompt.event?.argument,
+            action: res.action,
+            decision: res.decision,
+            reason: res.reason,
+          });
+        }
+        const cause = causeOfSkip(res.skip);
+        if (cause) unanswered(cause, res.reason, prompt);
+        else tracker.cleared(k);
+        return;
+      }
+      skipLogged.delete(k);
       log({
         event: "prompt",
         session,
@@ -177,7 +248,6 @@ function main(): void {
         decision: res.decision,
         reason: res.reason,
       });
-      if (res.action === "skip") return;
 
       const num = res.optionNum;
       if (num === null) return;
@@ -190,6 +260,7 @@ function main(): void {
         log({ event: "paused", session, pane, workspace: workspaceId, action: res.action, detail });
         record({ ts: new Date().toISOString(), pane: paneLabel, action: "paused", detail });
         writeRuntime(rt);
+        tracker.cleared(k); // paused on purpose: not a missed prompt
         return;
       }
 
@@ -210,7 +281,15 @@ function main(): void {
         writeRuntime(rt);
         return;
       }
-      await api.sendKeys(socket, pane, [String(num), "enter"]);
+      try {
+        await api.sendKeys(socket, pane, [String(num), "enter"]);
+      } catch (e) {
+        // Not answered after all: let the next poll try again, and report it.
+        lastHandled.delete(k);
+        unanswered("send-error", `sending keys failed: ${(e as Error).message}`, prompt);
+        throw e;
+      }
+      tracker.cleared(k);
       const count = again ? prior.count + 1 : 1;
       sent.set(k, { signature: prompt.signature, at: Date.now(), count });
       log({
@@ -252,6 +331,8 @@ function main(): void {
           lastHandled.delete(k);
           lastSeen.delete(k);
           sent.delete(k);
+          skipLogged.delete(k);
+          tracker.forget(k);
         }
       }
       updateIndicator(socket, ordered.map((p) => p.workspace_id));
