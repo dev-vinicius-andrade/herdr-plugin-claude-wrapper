@@ -297,20 +297,29 @@ writes `config.json`, which the watcher **hot-reloads** within a poll (logs a
 `config_reloaded` event) — no restart. To edit the raw file in `$VISUAL` /
 `$EDITOR` instead, set `HERDR_ALLOW_ONCE_RAW_EDIT=1` before opening the pane.
 
-**Install binds `prefix+e`** to open the panel. herdr has no "open a plugin pane"
-keybind type (types are `popup`/`pane`/`shell`/`plugin_action`), so setup writes
-a `shell` keybind that runs the open command:
+**Install binds `prefix+e`** (panel) and **`prefix+m`** (missed prompts). Both
+are `pane` keybinds that run a small launcher setup writes next to `config.json`
+(`panel.cmd` on Windows, `panel.sh` elsewhere):
 
 ```toml
 [[keys.command]]
 key = "prefix+e"
-type = "shell"
-command = "herdr plugin pane open --plugin dev-vinicius-andrade.herdr-allow-once --entrypoint config"
-description = "edit herdr-allow-once rules"
+type = "pane"
+command = "/home/me/.config/herdr/plugins/config/dev-vinicius-andrade.herdr-allow-once/panel.sh"
+description = "herdr-allow-once: rules and settings"
 ```
 
-(Needs `herdr` on the server's PATH. If `prefix+e` is already bound, setup leaves
-it alone — bind another key to that command yourself.)
+The launcher starts node by its full path. herdr runs a plugin pane with the
+*server's* PATH, and under fnm / nvm / volta `node` is often not on it, so
+`herdr plugin pane open … --entrypoint config` fails there with "cannot find the
+file specified". Setup runs where node works and records where it is; the
+launcher is rewritten on every update, its own path never changes. Keybinds
+written by 0.10.1 or older (`type = "shell"`, `herdr plugin pane open …`) are
+converted in place, keeping your key and description.
+
+Load a changed keybind with `herdr server reload-config`. If a key is already
+bound to something else, setup leaves it alone: bind another key to the same
+command yourself.
 
 ## Safety
 

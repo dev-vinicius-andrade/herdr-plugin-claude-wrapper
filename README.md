@@ -14,7 +14,10 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.10.1)
+## herdr plugin — install (v0.10.2)
+
+**New in 0.10.2 (fix):**
+- **`prefix+e` / `prefix+m` did nothing under fnm / nvm / volta** — herdr starts a plugin pane with the server's PATH, where `node` is often missing, so opening the panel failed with "cannot find the file specified". The keys now run a launcher that setup writes with node's full path. Existing keybinds are converted in place; load them with `herdr server reload-config`.
 
 **New in 0.10.1 (fix):**
 - **Keybinds named in herdr's help** — a binding written by an older version had no `description` and showed as "custom command" under `prefix+?`. Setup now adds the missing description to the plugin's own bindings; one you already have is left as is.

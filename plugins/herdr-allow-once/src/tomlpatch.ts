@@ -43,3 +43,49 @@ export function ensureKeyDescription(
   }
   return { text: added ? lines.join(eol) : text, added };
 }
+
+/**
+ * Point `[[keys.command]]` tables of ours at a new command: every table whose
+ * `command` satisfies `isOurs` gets `type` and `command` replaced (a missing
+ * `type` line is added). `key`, `description` and everything else in the table
+ * stay as they are. A table already holding exactly `type` + `command` is not
+ * touched. Returns how many tables matched and whether any line changed.
+ */
+export function retargetKeyCommand(
+  text: string,
+  isOurs: (command: string) => boolean,
+  type: string,
+  command: string,
+): { text: string; found: number; changed: boolean } {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
+  const str = (l: string, key: string): string | null => {
+    const m = l.match(new RegExp(`^\\s*${key}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'([^']*)')\\s*(?:#.*)?$`));
+    if (!m) return null;
+    return m[2] !== undefined ? m[2] : (m[1] ?? "").replace(/\\(.)/g, "$1");
+  };
+  const isHeader = (l: string) => /^\s*\[/.test(l);
+
+  let found = 0;
+  let changed = false;
+  for (let start = 0; start < lines.length; start++) {
+    if (!/^\s*\[\[keys\.command\]\]\s*(?:#.*)?$/.test(lines[start]!)) continue;
+    let end = start + 1;
+    while (end < lines.length && !isHeader(lines[end]!)) end++;
+    let cmdAt = -1;
+    let typeAt = -1;
+    for (let i = start + 1; i < end; i++) {
+      if (cmdAt < 0 && str(lines[i]!, "command") !== null) cmdAt = i;
+      if (typeAt < 0 && str(lines[i]!, "type") !== null) typeAt = i;
+    }
+    if (cmdAt < 0 || !isOurs(str(lines[cmdAt]!, "command")!)) continue;
+    found++;
+    const indent = (lines[cmdAt]!.match(/^\s*/) ?? [""])[0];
+    const cmdLine = `${indent}command = ${JSON.stringify(command)}`;
+    const typeLine = `${indent}type = ${JSON.stringify(type)}`;
+    if (str(lines[cmdAt]!, "command") !== command) { lines[cmdAt] = cmdLine; changed = true; }
+    if (typeAt < 0) { lines.splice(cmdAt, 0, typeLine); changed = true; }
+    else if (str(lines[typeAt]!, "type") !== type) { lines[typeAt] = typeLine; changed = true; }
+  }
+  return { text: changed ? lines.join(eol) : text, found, changed };
+}
