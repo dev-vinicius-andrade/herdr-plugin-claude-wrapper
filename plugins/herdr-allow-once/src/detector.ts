@@ -115,15 +115,31 @@ function pickRecommended(t: string): { num: number | null; source: "tag" | "care
 const OPTION_LINE = /^\s*(?:[>❯›»▶]\s*)?\d+\.\s+\S/;
 /** Key hints a TUI prints under a selector ("Esc to cancel · Tab to amend"). */
 const FOOTER = /\besc\b|\btab\b|\benter\b|ctrl\+|shift\+|[↑↓]|\bto (?:cancel|select|navigate|amend|confirm)\b/i;
-/** Blank, or nothing but separator / box-drawing characters. */
-const BLANK_OR_RULE = /^[\s─-╿\-_=·•]*$/;
+
+/** A separator rule: a run of box-drawing / dash characters and nothing else. */
+const RULE_LINE = /^\s*(?:[─-╿]|-){4,}\s*$/;
+/**
+ * The hint line that closes a selector ("Esc to cancel · Tab to amend"). Unlike
+ * FOOTER this must not match option text such as "No, and tell Claude … (esc)".
+ */
+const TERMINATOR = /\besc to (?:cancel|exit|go back|close)\b|\benter to (?:select|confirm)\b|\btab to amend\b/i;
+
+/** Unexplained lines tolerated between the options and the closing hint. */
+const MAX_FOREIGN_LINES = 4;
 
 /**
- * Is the prompt the last thing in the buffer? Starting at the last question (or
- * caret selector), every following line must belong to the prompt: an option,
- * indented wrapped/description text, a separator, or a key-hint footer. Any
- * other line (a shell prompt, more output) means the prompt text is stale or
- * quoted, not a selector waiting for input.
+ * Is the prompt still the selector waiting for input, rather than prompt text
+ * that scrolled by or was printed by something else?
+ *
+ * Walk the lines after the last question (or caret selector). Options, their
+ * indented wrapped text and hint lines belong to the prompt. The prompt ends at
+ * its closing hint line or at a separator rule; whatever the TUI draws below
+ * that (status line, background-agent list, input box) is not our business and
+ * must not count against it. Only a foreign line BEFORE that end, typically a
+ * shell prompt right under the options, marks the text as stale.
+ *
+ * Deliberately lenient: a false "stale" blocks every real prompt, a false
+ * "live" only matters when a pane prints a complete prompt, hint line included.
  */
 function isLive(t: string): boolean {
   let start = -1;
@@ -132,16 +148,22 @@ function isLive(t: string): boolean {
     for (const m of t.matchAll(new RegExp(SELECTOR.source, "g"))) start = m.index ?? start;
   }
   if (start < 0) return true; // matched via a user-supplied pattern: no anchor to judge by
-  const lines = t.slice(start).split(/\r?\n/).slice(1);
-  for (const raw of lines) {
+  const lines = t.slice(start).split(/\r?\n/);
+  // Collapsed render: question, options and the closing hint share one line.
+  if (TERMINATOR.test(lines[0] ?? "")) return true;
+  // Lines the prompt does not explain are tolerated for a few rows: Claude puts
+  // notes of its own between the options and the closing hint ("↑ 32 more
+  // lines", and whatever a later version adds). They only count as stale text
+  // when no closing hint or rule follows them.
+  let foreign = 0;
+  for (const raw of lines.slice(1)) {
     const line = raw.replace(/^\s*[│|]/, "").replace(/[│|]\s*$/, "");
-    if (BLANK_OR_RULE.test(line)) continue;
-    if (OPTION_LINE.test(line)) continue;
-    if (/^\s{2,}\S/.test(line)) continue;
-    if (FOOTER.test(line)) continue;
-    return false;
+    if (!line.trim()) continue;
+    if (RULE_LINE.test(line) || TERMINATOR.test(line)) return true;
+    if (foreign === 0 && (OPTION_LINE.test(line) || /^\s{2,}\S/.test(line) || FOOTER.test(line))) continue;
+    if (++foreign > MAX_FOREIGN_LINES) return false;
   }
-  return true;
+  return foreign === 0;
 }
 
 function normalizeTool(raw: string): string {
@@ -150,12 +172,28 @@ function normalizeTool(raw: string): string {
   return "Bash";
 }
 
-/** Command between the last two dash-runs before the question, "" if none. */
+/**
+ * Command of a tool prompt, "" if none. The box is laid out as
+ *
+ *   <header / description> ╌╌╌ <command> ╌╌╌ <note>
+ *
+ * so the command is what sits BETWEEN the last two dash-runs. What follows the
+ * last one is a note Claude adds ("This command requires approval", "Compound
+ * command contains cd …"), never the command: rules must not be matched against
+ * it. With a single dash-run there is no note and the command is what follows.
+ */
 function extractCommand(region: string): string {
-  const parts = region
-    .split(DASHRUN)
-    .map((s) => s.replace(/\s+/g, " ").trim())
-    .filter(Boolean);
+  const clean = (x: string) =>
+    x
+      .replace(/^[ \t]*│[ \t]?/gm, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const segs = region.split(DASHRUN).map(clean);
+  if (segs.length >= 3) {
+    const between = segs[segs.length - 2]!;
+    if (between) return between;
+  }
+  const parts = segs.filter(Boolean);
   return parts.length > 1 ? parts[parts.length - 1]! : "";
 }
 

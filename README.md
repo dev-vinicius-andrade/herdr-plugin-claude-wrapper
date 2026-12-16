@@ -14,7 +14,11 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.9.2)
+## herdr plugin — install (v0.9.3)
+
+**New in 0.9.3 (fixes):**
+- **Real prompts were skipped as stale** (0.9.1 regression) — the status line, background-agent list and notes Claude draws around a prompt no longer count against it.
+- **Rules match the command, not Claude's note under it** — with a note such as "This command requires approval" present, `allow` / `deny` / `ask` rules were tested against the note.
 
 **New in 0.9.2:**
 - **Read and Edit allowed by default** — new `defaultAllow` (`["Read", "Edit"]`) keeps file reads and edits flowing even in whitelist mode; `deny` / `ask` rules still win, `[]` turns it off.

@@ -129,8 +129,48 @@ test("live: prompt at the end of the buffer, hints and wrapped text allowed", ()
 
 test("not live: prompt text followed by a shell prompt or more output", () => {
   assert.equal(new PromptDetector().feed(BASH_LINES + `\r\nuser@host:~/repo$ `)!.live, false);
-  assert.equal(new PromptDetector().feed(REAL_COLLAPSED + `\r\nPS C:\\repo> `)!.live, false);
+  assert.equal(new PromptDetector().feed(BASH_LINES + `\r\nPS C:\\repo> `)!.live, false);
   assert.equal(new PromptDetector().feed(DECISION + `\r\nmore log output\r\n`)!.live, false);
+});
+
+// Real capture (0.9.2 regression): Claude draws more under the prompt than the
+// hint line. None of it may count against the prompt.
+const REAL_WITH_CHROME =
+  ` 72 }\r\n${DASH}\r\n` +
+  `Do you want to create ProjectRole.cs?\r\n❯ 1. Yes\r\n  2. No\r\n` +
+  `↑ 32 more lines\r\n` +
+  `Esc to cancel · Tab to amend · ctrl+x ctrl+k twice to stop background agents\r\n` +
+  `${RULE}\r\n` +
+  `[CAVEMAN] Fable 5.2 | main | 3 agents\r\n` +
+  `● savvy-careful: writing ProjectRole.cs\r\n`;
+
+test("live: status line / agent list below the hint line do not make it stale", () => {
+  const p = new PromptDetector().feed(REAL_WITH_CHROME)!;
+  assert.equal(p.live, true);
+  assert.equal(p.event?.tool, "Write");
+  assert.equal(p.allowOnceNum, 1);
+  assert.equal(p.denyNum, 2);
+});
+
+test("live: unknown note lines between the options and the hint line", () => {
+  const p = new PromptDetector().feed(
+    `Bash command\r\n${DASH}\r\nnpm test\r\n${DASH}\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n` +
+      `Some note a newer Claude prints here\r\nAnother one\r\nEsc to cancel · Tab to amend\r\n${RULE}\r\nstatus`,
+  )!;
+  assert.equal(p.live, true);
+});
+
+test("not live: many foreign lines and no closing hint", () => {
+  const junk = Array.from({ length: 8 }, (_, i) => `log line ${i}`).join("\r\n");
+  assert.equal(new PromptDetector().feed(BASH_LINES + `\r\n${junk}\r\n`)!.live, false);
+});
+
+test("live: chrome right under a separator rule, no hint line", () => {
+  assert.equal(new PromptDetector().feed(BASH_LINES + `\r\n${RULE}\r\nsome status text`)!.live, true);
+});
+
+test("live: collapsed render with its hint, chrome on the next line", () => {
+  assert.equal(new PromptDetector().feed(REAL_COLLAPSED + `\r\nsome status text`)!.live, true);
 });
 
 test("live again when a fresh prompt follows a stale one", () => {
@@ -199,4 +239,24 @@ test("an edit whose diff mentions 'Bash command' is still an edit", () => {
   )!;
   assert.equal(p.kind, "edit");
   assert.equal(p.event?.tool, "Edit");
+});
+
+// Real captures: Claude prints a note under the command, after the last rule.
+const noted = (note: string) =>
+  `Bash command\r\n\r\n${DASH}\r\n│ cd /c/repo/src && grep -rln 'a' . | xargs sed -i\r\n│ 's/a/b/g' && grep -rn 'color' .\r\n` +
+  `${DASH}\r\n│ ${note}\r\n\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n\r\nEsc to cancel · Tab to amend\r\n`;
+
+test("the command, not Claude's note under it, is the rule argument", () => {
+  for (const note of [
+    "This command requires approval",
+    "Compound command contains cd with a relative file read while a Read() deny rule exists",
+  ]) {
+    const p = new PromptDetector().feed(noted(note))!;
+    assert.equal(p.event?.tool, "Bash");
+    assert.equal(
+      p.event?.argument,
+      "cd /c/repo/src && grep -rln 'a' . | xargs sed -i 's/a/b/g' && grep -rn 'color' .",
+    );
+    assert.equal(p.live, true);
+  }
 });

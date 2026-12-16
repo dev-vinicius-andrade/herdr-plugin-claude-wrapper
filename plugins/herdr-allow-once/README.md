@@ -210,18 +210,20 @@ first option, so opt in deliberately.
 ### Only live prompts are answered
 
 The watcher scans every pane, not just Claude's, so prompt-like text can show up
-anywhere: a `cat` of a log, this README, an old transcript. It answers only a
-prompt that is the **last thing in the pane** — after the question nothing but
-options, their wrapped text, separators and key hints. Anything else after it
-(a shell prompt, more output) marks the text as stale and it is left alone,
-logged once as `not_live`. Right before sending, the pane is read again and the
-keys go out only if the same prompt is still waiting (`changed_before_send`
-otherwise). If a real prompt is ever skipped as stale, set
-`requireLivePrompt: false`.
+anywhere: a `cat` of a log, an old transcript. A prompt is answered only while
+it is still the selector waiting for input: under its options come their
+wrapped text and hint lines, closed by the hint line (`Esc to cancel · …`) or a
+separator rule. Whatever the TUI draws below that (status line, background-agent
+list) is ignored. Text that is followed by something else instead, typically a
+shell prompt right under the options, is stale and left alone, logged once as
+`not_live`.
 
-Env quick-toggles: `HERDR_ALLOW_ONCE_DRYRUN=1`, `HERDR_ALLOW_ONCE_DISABLE=1`,
-`HERDR_ALLOW_ONCE_DEFAULT=ask`, `HERDR_ALLOW_ONCE_RECOMMENDED=1`,
-`HERDR_ALLOW_ONCE_POLL_MS=600`.
+The check is lenient on purpose: wrongly calling a prompt stale would block
+every real prompt, so a few unexplained lines before the closing hint are
+tolerated, and a pane that prints a complete prompt, hint line included, still
+passes. Right before sending, the pane is read again and the keys go out only
+if the same prompt is still waiting (`changed_before_send` otherwise). If a real
+prompt is ever skipped as stale, set `requireLivePrompt: false`.
 
 ### Config panel — no pattern-writing (0.9.0)
 
