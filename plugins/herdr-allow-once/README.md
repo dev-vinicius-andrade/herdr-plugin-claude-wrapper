@@ -222,7 +222,12 @@ The check is lenient on purpose: wrongly calling a prompt stale would block
 every real prompt, so a few unexplained lines before the closing hint are
 tolerated, and a pane that prints a complete prompt, hint line included, still
 passes. Right before sending, the pane is read again and the keys go out only
-if the same prompt is still waiting (`changed_before_send` otherwise). If a real
+if the same prompt is still waiting (`changed_before_send` otherwise).
+
+An answered prompt that is still on screen 1.5 s later is answered again
+(`sent` with `repeat`): it is either a new, identical prompt queued right behind
+the first, or one whose keys never landed. After 20 answers in a row to an
+unchanged prompt the watcher logs `gave_up` and leaves it to you. If a real
 prompt is ever skipped as stale, set `requireLivePrompt: false`.
 
 ### Config panel — no pattern-writing (0.9.0)

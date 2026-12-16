@@ -303,3 +303,24 @@ test("a path with spaces is kept whole", () => {
   )!;
   assert.equal(p.event?.argument, "C:\\My Docs\\notes final.md");
 });
+
+// Real capture: diff opened in the IDE, so the box has no "Edit file" header.
+test("IDE diff prompt: full path from the line above the question", () => {
+  const p = new PromptDetector().feed(
+    `Opened changes in Visual Studio Code ⧉ · from the savvy-heavy agent\r\n` +
+      `code\\site\\src\\utils\\pdfPreviewViewer.ts\r\n` +
+      `Do you want to make this edit to pdfPreviewViewer.ts?\r\n❯ 1. Yes\r\n  2. No`,
+  )!;
+  assert.equal(p.kind, "edit");
+  assert.equal(p.event?.tool, "Edit");
+  assert.equal(p.event?.argument, "code\\site\\src\\utils\\pdfPreviewViewer.ts");
+  assert.equal(p.live, true);
+});
+
+test("a diff line that merely ends with the file name is not taken for its path", () => {
+  const p = new PromptDetector().feed(
+    ` 70   import x from "./ProjectRole.cs"\r\n 71   see ProjectRole.cs\r\n 72 + // src/ProjectRole.cs\r\n` +
+      `Do you want to create ProjectRole.cs?\r\n❯ 1. Yes\r\n  2. No`,
+  )!;
+  assert.equal(p.event?.argument, "ProjectRole.cs");
+});
