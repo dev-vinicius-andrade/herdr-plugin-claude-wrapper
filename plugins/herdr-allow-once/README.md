@@ -152,7 +152,9 @@ you have none, so the rules are there to edit instead of hidden:
   "defaultDecision": "allow",     // unmatched prompt -> allow once
   "promptKinds": ["tool", "edit"],// also: "trust", "other"
   "approveUnparseable": false,
-  "acceptRecommended": false,     // opt-in: accept the TUI's marked default (below)
+  "acceptRecommended": false,     // opt-in: accept the option labelled recommended (below)
+  "acceptCaretDefault": false,    // with the above: also accept the cursor-marked option
+  "requireLivePrompt": true,      // only answer a prompt that is the last thing in the pane
   "socketPath": null,
   "dryRun": false,
   "logFile": null,
@@ -180,12 +182,28 @@ Code: **deny > ask > allow > `defaultDecision`**. Examples:
 ### Recommended-option fallback (0.6.0)
 
 Some prompts aren't Yes/No — a multi-choice decision with options the Yes/No path
-can't answer. With `acceptRecommended: true`, when the TUI **marks a default**
-(the `❯` caret, or a literal `(recommended)` / `(default)` tag) the watcher sends
-that option. When **nothing is marked it declines** and leaves the prompt to you —
-it never guesses. Off by default. `deny`/`ask` rules still gate it where the
-prompt parses into a tool event; for an unparseable multi-choice there's no rule
-to apply, so this is "trust the TUI's default" — opt in deliberately.
+can't answer. With `acceptRecommended: true`, when an option carries a literal
+`(recommended)` / `(default)` label the watcher sends that option. When **nothing
+is labelled it declines** and leaves the prompt to you — it never guesses. Off by
+default. It never applies to a Yes/No permission prompt, so it cannot approve a
+command your rules left to you (whitelist mode stays a whitelist).
+
+The `❯` caret alone is not a recommendation: it is where the cursor starts, on
+the first option of every selector. To accept it anyway, also set
+`acceptCaretDefault: true` — that answers every multi-choice question with its
+first option, so opt in deliberately.
+
+### Only live prompts are answered
+
+The watcher scans every pane, not just Claude's, so prompt-like text can show up
+anywhere: a `cat` of a log, this README, an old transcript. It answers only a
+prompt that is the **last thing in the pane** — after the question nothing but
+options, their wrapped text, separators and key hints. Anything else after it
+(a shell prompt, more output) marks the text as stale and it is left alone,
+logged once as `not_live`. Right before sending, the pane is read again and the
+keys go out only if the same prompt is still waiting (`changed_before_send`
+otherwise). If a real prompt is ever skipped as stale, set
+`requireLivePrompt: false`.
 
 Env quick-toggles: `HERDR_ALLOW_ONCE_DRYRUN=1`, `HERDR_ALLOW_ONCE_DISABLE=1`,
 `HERDR_ALLOW_ONCE_DEFAULT=ask`, `HERDR_ALLOW_ONCE_RECOMMENDED=1`,

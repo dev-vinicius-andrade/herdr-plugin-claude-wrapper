@@ -114,6 +114,17 @@ function main(): void {
       const res = resolvePrompt(prompt, loaded.config, loaded.rules);
       const session = sessionLabel(socket);
 
+      // Prompt-like text that is not the last thing in the pane (a `cat` of a log
+      // or README, an old transcript) is not a selector waiting for input: never
+      // type into it, and keep it out of the rule builder. Logged once.
+      if (loaded.config.requireLivePrompt && !prompt.live) {
+        if (lastSeen.get(k) !== prompt.signature) {
+          lastSeen.set(k, prompt.signature);
+          log({ event: "not_live", session, pane, kind: prompt.kind, reason: res.reason });
+        }
+        return;
+      }
+
       // Record every distinct prompt we see (even ones we skip), so the config
       // panel can turn it into a rule with one keypress. Once per signature.
       if (lastSeen.get(k) !== prompt.signature) {
@@ -153,6 +164,16 @@ function main(): void {
         log({ event: "paused", session, pane, workspace: workspaceId, action: res.action, detail });
         record({ ts: new Date().toISOString(), pane: paneLabel, action: "paused", detail });
         writeRuntime(rt);
+        return;
+      }
+
+      // The pane may have changed since the read above (the human answered, the
+      // prompt was replaced). Keys sent now would land in whatever is on screen,
+      // e.g. "1" + Enter submitted as a chat message. Read again and only answer
+      // the very same prompt, still waiting.
+      const again = new PromptDetector().feed((await api.paneRead(socket, pane)).read?.text ?? "");
+      if (!again || again.signature !== prompt.signature || (loaded.config.requireLivePrompt && !again.live)) {
+        log({ event: "changed_before_send", session, pane, detail });
         return;
       }
 

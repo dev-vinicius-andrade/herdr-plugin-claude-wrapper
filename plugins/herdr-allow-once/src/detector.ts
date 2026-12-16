@@ -33,6 +33,21 @@ export interface DetectedPrompt {
    * the watcher uses to decline to guess.
    */
   recommendedNum: number | null;
+  /**
+   * How `recommendedNum` was found. "tag" == an explicit `(recommended)` /
+   * `(default)` label, a real recommendation. "caret" == only the selection
+   * cursor sits there, which every selector shows on its first option and so
+   * says nothing about which option is advisable.
+   */
+  recommendedSource: "tag" | "caret" | null;
+  /**
+   * True when the prompt is the last thing in the buffer: after the question
+   * only option lines, their wrapped text, separators and key hints follow. A
+   * prompt that merely appears in scrolled or quoted text (a `cat` of a log, a
+   * README, a transcript) is followed by something else, typically the shell
+   * prompt, and must never be answered.
+   */
+  live: boolean;
 }
 
 const QUESTION = /Do you (?:want to|trust)/i;
@@ -86,12 +101,47 @@ function pickDeny(opts: PromptOption[]): number | null {
  * number (e.g. `…proceed?> 1. Yes`). Also honour a literal `(recommended)` /
  * `(default)` tag some TUIs print. null == nothing marked.
  */
-function pickRecommended(t: string): number | null {
+function pickRecommended(t: string): { num: number | null; source: "tag" | "caret" | null } {
+  // An explicit label is a real recommendation, so it wins over the cursor. The
+  // tempered dot keeps the match inside one option when options share a line.
+  const tagged = t.match(/(\d+)\.\s(?:(?!\s\d+\.\s)[^\n])*?\((?:recommended|default)\)/i);
+  if (tagged) return { num: Number(tagged[1]), source: "tag" };
   const caret = t.match(/(?:[❯›»▶]|(?:^|[\s?])>)\s*(\d+)\.\s/m);
-  if (caret) return Number(caret[1]);
-  const tagged = t.match(/(\d+)\.[^\n]*?\((?:recommended|default)\)/i);
-  if (tagged) return Number(tagged[1]);
-  return null;
+  if (caret) return { num: Number(caret[1]), source: "caret" };
+  return { num: null, source: null };
+}
+
+/** A numbered option line, optionally carrying the selection caret. */
+const OPTION_LINE = /^\s*(?:[>❯›»▶]\s*)?\d+\.\s+\S/;
+/** Key hints a TUI prints under a selector ("Esc to cancel · Tab to amend"). */
+const FOOTER = /\besc\b|\btab\b|\benter\b|ctrl\+|shift\+|[↑↓]|\bto (?:cancel|select|navigate|amend|confirm)\b/i;
+/** Blank, or nothing but separator / box-drawing characters. */
+const BLANK_OR_RULE = /^[\s─-╿\-_=·•]*$/;
+
+/**
+ * Is the prompt the last thing in the buffer? Starting at the last question (or
+ * caret selector), every following line must belong to the prompt: an option,
+ * indented wrapped/description text, a separator, or a key-hint footer. Any
+ * other line (a shell prompt, more output) means the prompt text is stale or
+ * quoted, not a selector waiting for input.
+ */
+function isLive(t: string): boolean {
+  let start = -1;
+  for (const m of t.matchAll(new RegExp(QUESTION.source, "gi"))) start = m.index ?? start;
+  if (start < 0) {
+    for (const m of t.matchAll(new RegExp(SELECTOR.source, "g"))) start = m.index ?? start;
+  }
+  if (start < 0) return true; // matched via a user-supplied pattern: no anchor to judge by
+  const lines = t.slice(start).split(/\r?\n/).slice(1);
+  for (const raw of lines) {
+    const line = raw.replace(/^\s*[│|]/, "").replace(/[│|]\s*$/, "");
+    if (BLANK_OR_RULE.test(line)) continue;
+    if (OPTION_LINE.test(line)) continue;
+    if (/^\s{2,}\S/.test(line)) continue;
+    if (FOOTER.test(line)) continue;
+    return false;
+  }
+  return true;
 }
 
 function normalizeTool(raw: string): string {
@@ -169,7 +219,7 @@ export class PromptDetector {
     const options = parseOptions(t);
     const allowOnceNum = pickAllowOnce(options);
     const denyNum = pickDeny(options);
-    const recommendedNum = pickRecommended(t);
+    const { num: recommendedNum, source: recommendedSource } = pickRecommended(t);
     // Need at least one actionable option: a Yes/No to auto-answer, or a marked
     // default for the opt-in "accept recommended" path. Otherwise it's not a
     // prompt we can act on.
@@ -189,6 +239,16 @@ export class PromptDetector {
       .replace(/\s+/g, " ")
       .trim();
 
-    return { kind, event, signature, options, allowOnceNum, denyNum, recommendedNum };
+    return {
+      kind,
+      event,
+      signature,
+      options,
+      allowOnceNum,
+      denyNum,
+      recommendedNum,
+      recommendedSource,
+      live: isLive(t),
+    };
   }
 }

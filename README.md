@@ -14,7 +14,11 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.9.0)
+## herdr plugin — install (v0.9.1)
+
+**New in 0.9.1 (safety):**
+- **Only live prompts are answered** — prompt-like text that is not the last thing in a pane (a `cat` of a log, an old transcript) is left alone, and the pane is re-read right before keys are sent.
+- **`acceptRecommended` narrowed** — never applies to Yes/No permission prompts, and needs an explicit `(recommended)` / `(default)` label; set `acceptCaretDefault` to also accept the cursor-marked option (the old behaviour).
 
 **New in 0.9.0:**
 - **Interactive config panel (no pattern-writing)** — `prefix+e` opens a TUI that lists the prompts the watcher actually saw and turns any into an **always-allow / deny / ask** rule in a couple of keystrokes; you pick how broad (`Bash(git push *)` vs `Bash(git *)` vs `Bash`) from a generated menu. Plus a custom-rule builder, rule management, and toggles. No regex, no raw JSON.

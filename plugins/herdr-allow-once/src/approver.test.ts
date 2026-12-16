@@ -16,6 +16,8 @@ const prompt = (over: Partial<DetectedPrompt> = {}): DetectedPrompt => ({
   allowOnceNum: 1,
   denyNum: 3,
   recommendedNum: null,
+  recommendedSource: null,
+  live: true,
   ...over,
 });
 
@@ -53,6 +55,7 @@ const decision = prompt({
   allowOnceNum: null,
   denyNum: null,
   recommendedNum: 2,
+  recommendedSource: "tag",
 });
 
 test("acceptRecommended off: unanswerable decision is skipped", () => {
@@ -60,10 +63,44 @@ test("acceptRecommended off: unanswerable decision is skipped", () => {
   assert.equal(r.action, "skip");
 });
 
-test("acceptRecommended on: accepts the marked option", () => {
+test("acceptRecommended on: accepts the option labelled recommended", () => {
   const r = resolve(decision, cfg({ acceptRecommended: true }), NO_RULES);
   assert.equal(r.action, "allow");
   assert.equal(r.optionNum, 2);
+});
+
+const caretOnly = { ...decision, recommendedSource: "caret" as const };
+
+test("acceptRecommended on: a cursor caret alone is not a recommendation", () => {
+  const r = resolve(caretOnly, cfg({ acceptRecommended: true }), NO_RULES);
+  assert.equal(r.action, "skip");
+});
+
+test("acceptCaretDefault opts in to the cursor-marked option", () => {
+  const r = resolve(caretOnly, cfg({ acceptRecommended: true, acceptCaretDefault: true }), NO_RULES);
+  assert.equal(r.action, "allow");
+  assert.equal(r.optionNum, 2);
+});
+
+test("acceptRecommended never approves a Yes/No prompt the rules left to the human", () => {
+  // whitelist mode, nothing matched, caret on "1. Yes".
+  const r = resolve(
+    prompt({ recommendedNum: 1, recommendedSource: "caret" }),
+    cfg({ acceptRecommended: true, acceptCaretDefault: true, defaultDecision: "ask" }),
+    NO_RULES,
+  );
+  assert.equal(r.action, "skip");
+});
+
+test("a prompt that is not live is never answered, even by a deny rule", () => {
+  const stale = prompt({ live: false });
+  assert.equal(resolve(stale, cfg(), NO_RULES).action, "skip");
+  assert.equal(resolve(stale, cfg(), { allow: [], ask: [], deny: ["Bash(npm *)"] }).action, "skip");
+});
+
+test("requireLivePrompt=false restores answering regardless of position", () => {
+  const r = resolve(prompt({ live: false }), cfg({ requireLivePrompt: false }), NO_RULES);
+  assert.equal(r.action, "allow");
 });
 
 test("acceptRecommended on but nothing marked: skipped", () => {
