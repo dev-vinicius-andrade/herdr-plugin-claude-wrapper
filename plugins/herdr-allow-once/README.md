@@ -150,6 +150,7 @@ you have none, so the rules are there to edit instead of hidden:
   "deny": [],                     // herdr-allow-once answers "No" to these
   "ask": [],                      // left for you — no keystroke
   "defaultDecision": "allow",     // unmatched prompt -> allow once
+  "defaultAllow": ["Read", "Edit"], // allowed even in whitelist mode (below)
   "promptKinds": ["tool", "edit"],// also: "trust", "other"
   "approveUnparseable": false,
   "acceptRecommended": false,     // opt-in: accept the option labelled recommended (below)
@@ -178,6 +179,19 @@ Code: **deny > ask > allow > `defaultDecision`**. Examples:
   "deny":  ["Bash(rm -rf /*)"]
 }
 ```
+
+### Read and Edit are allowed by default
+
+With `defaultDecision: "allow"` everything unmatched is accepted anyway. In
+whitelist mode (`"ask"`), `defaultAllow` keeps the everyday tools flowing: file
+reads and edits are still accepted, commands still wait for you. It has the
+lowest precedence, so `ask: ["Edit(*.env)"]` or `deny: ["Read(*secret*)"]` still
+stop those. Set `"defaultAllow": []` for a strict whitelist.
+
+An `Edit` rule also covers file creation (the `Write` tool), as in Claude Code. A
+prompt is only taken for a read or an edit when no command header sits above it
+and the read prompt carries its own "allow reading from …" option; anything
+ambiguous is treated as a command, which errs toward asking.
 
 ### Recommended-option fallback (0.6.0)
 

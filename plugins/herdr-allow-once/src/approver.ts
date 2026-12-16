@@ -66,10 +66,17 @@ export function resolve(
     decision === null &&
     config.defaultDecision === "allow" &&
     (prompt.event !== null || config.approveUnparseable);
-  const allow = decision === "allow" || unmatchedAllow;
+  // Lowest precedence: tools allowed by default even in whitelist mode. Reached
+  // only when no deny / ask / allow rule matched.
+  const defaultAllowed =
+    decision === null &&
+    prompt.event !== null &&
+    evaluate(prompt.event, { allow: config.defaultAllow ?? [], deny: [], ask: [] }) === "allow";
+  const allow = decision === "allow" || unmatchedAllow || defaultAllowed;
 
   if (kindEnabled && allow && prompt.allowOnceNum !== null) {
-    return send("allow", prompt.allowOnceNum, decision ?? "allow", `allow once -> option ${prompt.allowOnceNum}`);
+    const why = defaultAllowed && !unmatchedAllow ? "allow once (defaultAllow)" : "allow once";
+    return send("allow", prompt.allowOnceNum, decision ?? "allow", `${why} -> option ${prompt.allowOnceNum}`);
   }
 
   // --- opt-in: accept the recommended/default option ---
