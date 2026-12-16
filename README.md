@@ -14,7 +14,10 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.10.0)
+## herdr plugin — install (v0.10.1)
+
+**New in 0.10.1 (fix):**
+- **Keybinds named in herdr's help** — a binding written by an older version had no `description` and showed as "custom command" under `prefix+?`. Setup now adds the missing description to the plugin's own bindings; one you already have is left as is.
 
 **New in 0.10.0:**
 - **Analyzer** — a prompt left unanswered for 3 s is recorded with the reason (no rule, detection problem, multi-choice), a risk judgement and the pane text. **`prefix+m`** opens the list; from there add the exact allow rule, build a broader one, or view what the pane showed.

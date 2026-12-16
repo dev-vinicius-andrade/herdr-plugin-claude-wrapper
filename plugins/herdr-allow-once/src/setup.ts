@@ -9,6 +9,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { STARTER_CONFIG } from "./config.js";
+import { ensureKeyDescription } from "./tomlpatch.js";
 
 /**
  * Install-time setup. Runs as the last `[[build]]` step (so it executes in the
@@ -37,6 +38,10 @@ const EDIT_KEY = "prefix+e";
 const EDIT_OPEN_CMD = `herdr plugin pane open --plugin ${PLUGIN_ID} --entrypoint config`;
 const MISSED_KEY = "prefix+m";
 const MISSED_OPEN_CMD = `herdr plugin pane open --plugin ${PLUGIN_ID} --entrypoint missed`;
+// Shown by herdr's keybind help (prefix+?); without one a binding reads "custom command".
+const TOGGLE_DESCRIPTION = "herdr-allow-once: toggle auto-accept (current space)";
+const EDIT_DESCRIPTION = "herdr-allow-once: rules and settings";
+const MISSED_DESCRIPTION = "herdr-allow-once: prompts it did not answer";
 const INDICATOR_TOKEN = "allow_once";
 
 // ---- path resolution (mirrors herdr's own layout) --------------------------
@@ -80,6 +85,8 @@ interface PatchResult {
   keybinding: "added" | "already-ours" | "key-taken";
   editKeybinding: "added" | "already-ours" | "key-taken";
   missedKeybinding: "added" | "already-ours" | "key-taken";
+  /** Keys of ours that had no description (bound by an older version) and got one. */
+  described: string[];
   badge: "added" | "already-present" | "needs-manual";
 }
 
@@ -88,7 +95,7 @@ const KEYBINDING_BLOCK = `
 key = "${TOGGLE_KEY}"
 type = "plugin_action"
 command = "${TOGGLE_COMMAND}"
-description = "toggle herdr-allow-once (current space)"
+description = "${TOGGLE_DESCRIPTION}"
 `;
 
 const EDIT_KEYBINDING_BLOCK = `
@@ -96,7 +103,7 @@ const EDIT_KEYBINDING_BLOCK = `
 key = "${EDIT_KEY}"
 type = "shell"
 command = "${EDIT_OPEN_CMD}"
-description = "edit herdr-allow-once rules"
+description = "${EDIT_DESCRIPTION}"
 `;
 
 const MISSED_KEYBINDING_BLOCK = `
@@ -104,7 +111,7 @@ const MISSED_KEYBINDING_BLOCK = `
 key = "${MISSED_KEY}"
 type = "shell"
 command = "${MISSED_OPEN_CMD}"
-description = "herdr-allow-once: prompts it did not answer"
+description = "${MISSED_DESCRIPTION}"
 `;
 
 const SIDEBAR_BLOCK = `
@@ -162,6 +169,20 @@ function patchConfig(): PatchResult {
     missedKeybinding = "added";
   }
 
+  // --- descriptions for bindings of ours written by a version that set none ---
+  const described: string[] = [];
+  for (const [key, command, description] of [
+    [TOGGLE_KEY, TOGGLE_COMMAND, TOGGLE_DESCRIPTION],
+    [EDIT_KEY, EDIT_OPEN_CMD, EDIT_DESCRIPTION],
+    [MISSED_KEY, MISSED_OPEN_CMD, MISSED_DESCRIPTION],
+  ] as const) {
+    const r = ensureKeyDescription(text, command, description);
+    if (r.added) {
+      text = r.text;
+      described.push(key);
+    }
+  }
+
   // --- sidebar badge --- (enabled by default; user deletes the row to hide it)
   let badge: PatchResult["badge"];
   if (text.includes(`$${INDICATOR_TOKEN}`)) {
@@ -186,7 +207,7 @@ function patchConfig(): PatchResult {
     writeFileSync(path, text);
   }
 
-  return { path, existed, backup, changed, keybinding, editKeybinding, missedKeybinding, badge };
+  return { path, existed, backup, changed, keybinding, editKeybinding, missedKeybinding, described, badge };
 }
 
 function ensureTrailingBlank(text: string): string {
@@ -329,6 +350,9 @@ function main(): void {
   out.push(keyLine(TOGGLE_KEY, patch.keybinding, "toggle, current space"));
   out.push(keyLine(EDIT_KEY, patch.editKeybinding, "edit rules"));
   out.push(keyLine(MISSED_KEY, patch.missedKeybinding, "prompts it did not answer"));
+  if (patch.described.length) {
+    out.push(`  keybinding description added (shown by prefix+?): ${patch.described.join(", ")}`);
+  }
   out.push(
     `  badge:     ${
       patch.badge === "added"
