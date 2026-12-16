@@ -14,6 +14,10 @@ import {
 } from "./state.js";
 
 const POLL_MS = Number(process.env.HERDR_ALLOW_ONCE_POLL_MS) || 600;
+/** A prompt we answered that is still waiting this long after gets answered again. */
+const RESEND_MS = Number(process.env.HERDR_ALLOW_ONCE_RESEND_MS) || 1500;
+/** Answers in a row to one unchanged prompt before giving up and leaving it to the human. */
+const MAX_SENDS = 20;
 
 /**
  * Poll every herdr session socket for panes blocked on a permission prompt; read
@@ -51,6 +55,12 @@ function main(): void {
   // Per-pane signature of the prompt last recorded to recent-prompts.json, so a
   // prompt lingering on screen across polls is recorded (and counted) once.
   const lastSeen = new Map<string, string>();
+  // Per-pane record of the keys last sent: which prompt, when, how many times in
+  // a row. An answered prompt normally vanishes within a poll. One that is still
+  // there is either a new prompt identical to the last (agents queue the same
+  // edit / command back to back, with no gap for a poll to notice) or one whose
+  // keys never landed. Both are waiting for the same answer, so it is sent again.
+  const sent = new Map<string, { signature: string; at: number; count: number }>();
   const inFlight = new Set<string>();
   // Per-socket up/down, so we log a transition once rather than every poll.
   const socketUp = new Map<string, boolean>();
@@ -103,6 +113,7 @@ function main(): void {
       if (!prompt) {
         lastHandled.delete(k); // no prompt now -> a later one can be answered
         lastSeen.delete(k);
+        sent.delete(k);
         return;
       }
       // Anti half-render: a Yes/No prompt mid-draw may show "Yes" before "No".
@@ -139,7 +150,22 @@ function main(): void {
         });
       }
 
-      if (lastHandled.get(k) === prompt.signature) return; // already answered
+      const prior = sent.get(k);
+      const again =
+        prior !== undefined &&
+        prior.signature === prompt.signature &&
+        lastHandled.get(k) === prompt.signature;
+      if (lastHandled.get(k) === prompt.signature) {
+        // Handled without sending (paused, dry run), or sent a moment ago.
+        if (!again || Date.now() - prior.at < RESEND_MS) return;
+        if (prior.count >= MAX_SENDS) {
+          if (prior.count === MAX_SENDS) {
+            prior.count += 1;
+            log({ event: "gave_up", session, pane, sends: MAX_SENDS, reason: "prompt still waiting after repeated answers; left to human" });
+          }
+          return;
+        }
+      }
       log({
         event: "prompt",
         session,
@@ -171,8 +197,8 @@ function main(): void {
       // prompt was replaced). Keys sent now would land in whatever is on screen,
       // e.g. "1" + Enter submitted as a chat message. Read again and only answer
       // the very same prompt, still waiting.
-      const again = new PromptDetector().feed((await api.paneRead(socket, pane)).read?.text ?? "");
-      if (!again || again.signature !== prompt.signature || (loaded.config.requireLivePrompt && !again.live)) {
+      const fresh = new PromptDetector().feed((await api.paneRead(socket, pane)).read?.text ?? "");
+      if (!fresh || fresh.signature !== prompt.signature || (loaded.config.requireLivePrompt && !fresh.live)) {
         log({ event: "changed_before_send", session, pane, detail });
         return;
       }
@@ -185,7 +211,16 @@ function main(): void {
         return;
       }
       await api.sendKeys(socket, pane, [String(num), "enter"]);
-      log({ event: "sent", session, pane, keys: [String(num), "enter"], action: res.action });
+      const count = again ? prior.count + 1 : 1;
+      sent.set(k, { signature: prompt.signature, at: Date.now(), count });
+      log({
+        event: "sent",
+        session,
+        pane,
+        keys: [String(num), "enter"],
+        action: res.action,
+        ...(count > 1 ? { repeat: count } : {}),
+      });
       rt.answered += 1;
       record({ ts: new Date().toISOString(), pane: paneLabel, action: res.action, detail });
       writeRuntime(rt);
@@ -216,6 +251,7 @@ function main(): void {
         if (k.startsWith(socket + "\u0000") && !present.has(k)) {
           lastHandled.delete(k);
           lastSeen.delete(k);
+          sent.delete(k);
         }
       }
       updateIndicator(socket, ordered.map((p) => p.workspace_id));

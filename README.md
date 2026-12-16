@@ -14,7 +14,11 @@ Two ways to run it:
 | **[herdr plugin](plugins/herdr-allow-once)** (recommended) | You run `claude` inside [herdr](https://herdr.dev) panes. Talks to herdr's socket API — no PTY wrapping. |
 | **Standalone wrapper + hook** | You run `claude` in a plain terminal, outside herdr. |
 
-## herdr plugin — install (v0.9.4)
+## herdr plugin — install (v0.9.5)
+
+**New in 0.9.5 (fixes):**
+- **Prompts no longer left waiting after the first answer** — an answered prompt still on screen 1.5 s later is answered again, which covers identical prompts queued back to back by agents and keys that never landed.
+- **Full path for diffs opened in the IDE** — the "Opened changes in Visual Studio Code" layout gives rules the whole path again (0.9.4 regression).
 
 **New in 0.9.4 (fix):**
 - **Edit / Write rules see the real file path** — the path is read from the prompt's header, not guessed from the diff, so `Edit(*.env)` or `Edit(src/*)` match the file being changed.

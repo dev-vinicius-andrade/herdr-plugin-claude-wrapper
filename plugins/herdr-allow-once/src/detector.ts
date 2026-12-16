@@ -225,8 +225,9 @@ function lastMatch(s: string, re: RegExp): RegExpMatchArray | null {
  *
  * so the path is the rest of the header line, or else the line right under it.
  * It is never searched for in the diff, which is file content and full of
- * dotted names. When the header has scrolled out of the buffer, the file name
- * the question itself states is used.
+ * dotted names. Without a header (scrolled out, or the diff is open in the IDE)
+ * the line above the question is used when it is the path of the file the
+ * question names, else that file name alone.
  */
 function extractFilePath(region: string, header: RegExpMatchArray | null, fromQuestion: string): string {
   const tidy = (x: string) => x.replace(/[│|]/g, " ").replace(/\s+/g, " ").trim();
@@ -244,7 +245,19 @@ function extractFilePath(region: string, header: RegExpMatchArray | null, fromQu
   const asked = fromQuestion.match(
     /Do you want to (?:make this edit to|apply this (?:edit|change) to|create|overwrite|write(?: to)?)\s+([^\r\n?]+)\?/i,
   );
-  return asked ? tidy(asked[1] ?? "") : "";
+  const name = asked ? tidy(asked[1] ?? "") : "";
+  if (!name) return "";
+  // No "… file" header: either it scrolled out, or the diff is shown in the IDE
+  // ("Opened changes in Visual Studio Code") and the box is just the path line
+  // above the question. Take that line when it really is this file's path.
+  const above = region.split(/\r?\n/).map(tidy).filter((l) => l && !RULE_LINE.test(l));
+  const last = above[above.length - 1] ?? "";
+  // A diff row starts with its line number; that is content, never the path.
+  const isPathOfName =
+    !/^\d+\s/.test(last) &&
+    last.endsWith(name) &&
+    /[\\/]$/.test(last.slice(0, last.length - name.length));
+  return isPathOfName ? last : name;
 }
 
 /** Index of the last match of a global regex in `s`, -1 when none. */
