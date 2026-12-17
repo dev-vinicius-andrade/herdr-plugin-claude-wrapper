@@ -62,7 +62,11 @@ function draw(): void {
   row(`  ${badge}   ${health}`);
   if (rt) {
     const age = Math.round((Date.now() - rt.lastPollTs) / 1000);
-    row(`  ${dim}answered: ${rt.answered}   last poll: ${age}s ago   server: ${rt.serverUp ? "up" : "down"}${reset}`);
+    // This space's own count (falls back to the grand total with no space context).
+    const here =
+      PANEL_SESSION && PANEL_WS ? rt.answeredBySpace?.[spaceKey(PANEL_SESSION, PANEL_WS)] ?? 0 : rt.answered;
+    const scope = PANEL_SESSION && PANEL_WS ? "this space" : "total";
+    row(`  ${dim}answered (${scope}): ${here}   all: ${rt.answered}   last poll: ${age}s ago   server: ${rt.serverUp ? "up" : "down"}${reset}`);
   }
   row("");
   lines.push(`${bc}├${H}┤${reset}`);
