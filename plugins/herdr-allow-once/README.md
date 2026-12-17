@@ -8,6 +8,10 @@ refuses what you already deny.
 Unlike the standalone wrapper in this repo's root, this is a real herdr plugin:
 no PTY wrapping — it talks to herdr's socket API.
 
+> Hitting a snag? See **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** — auto-accept
+> not working, `prefix+e`/`prefix+m` doing nothing under fnm/nvm, missing keybinds
+> on a `plugin link` dev copy, prompts slipping through, and more.
+
 ## How it works
 
 1. **Poll** `pane.list` (~600ms) across **all** panes (herdr's agent-status
