@@ -1,5 +1,9 @@
 # herdr
 
+Liked the project? **Support us** ☕
+
+<a href="https://buymeacoffee.com/andradev.io" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="48" width="200"></a>
+
 [![CI](https://github.com/dev-vinicius-andrade/herdr-plugin-claude-wrapper/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-vinicius-andrade/herdr-plugin-claude-wrapper/actions/workflows/ci.yml)
 
 Auto-answer Claude Code permission prompts with **"allow once"** — so an agent in
@@ -19,45 +23,12 @@ Two ways to run it:
 
 ## herdr plugin — install (v0.10.3)
 
-**New in 0.10.3:**
-- **Answered count is per space** — each space's badge (`● on ✓N`) and the status panel now show how many prompts *that space* answered, not one global total repeated on every badge. The panel also shows the grand total (`all:`). Matches the per-space pause model.
+**Latest (0.10.3):** the answered count is now **per space** — each space's badge
+(`● on ✓N`) and the status panel show how many prompts *that space* answered, plus
+a grand total (`all:`).
 
-**New in 0.10.2 (fix):**
-- **`prefix+e` / `prefix+m` did nothing under fnm / nvm / volta** — herdr starts a plugin pane with the server's PATH, where `node` is often missing, so opening the panel failed with "cannot find the file specified". The keys now run a launcher that setup writes with node's full path. Existing keybinds are converted in place; load them with `herdr server reload-config`.
-
-**New in 0.10.1 (fix):**
-- **Keybinds named in herdr's help** — a binding written by an older version had no `description` and showed as "custom command" under `prefix+?`. Setup now adds the missing description to the plugin's own bindings; one you already have is left as is.
-
-**New in 0.10.0:**
-- **Analyzer** — a prompt left unanswered for 3 s is recorded with the reason (no rule, detection problem, multi-choice), a risk judgement and the pane text. **`prefix+m`** opens the list; from there add the exact allow rule, build a broader one, or view what the pane showed.
-- **`autoLearn`** (off by default) — let the analyzer add, by itself, the exact-command allow rule for a prompt it judges `safe` or `routine`. Never for unknown or risky commands, never a wildcard.
-- All of it is switched from the panel: `m` analyzer, `l` autoLearn, `c` keep pane text.
-
-**New in 0.9.5 (fixes):**
-- **Prompts no longer left waiting after the first answer** — an answered prompt still on screen 1.5 s later is answered again, which covers identical prompts queued back to back by agents and keys that never landed.
-- **Full path for diffs opened in the IDE** — the "Opened changes in Visual Studio Code" layout gives rules the whole path again (0.9.4 regression).
-
-**New in 0.9.4 (fix):**
-- **Edit / Write rules see the real file path** — the path is read from the prompt's header, not guessed from the diff, so `Edit(*.env)` or `Edit(src/*)` match the file being changed.
-
-**New in 0.9.3 (fixes):**
-- **Real prompts were skipped as stale** (0.9.1 regression) — the status line, background-agent list and notes Claude draws around a prompt no longer count against it.
-- **Rules match the command, not Claude's note under it** — with a note such as "This command requires approval" present, `allow` / `deny` / `ask` rules were tested against the note.
-
-**New in 0.9.2:**
-- **Read and Edit allowed by default** — new `defaultAllow` (`["Read", "Edit"]`) keeps file reads and edits flowing even in whitelist mode; `deny` / `ask` rules still win, `[]` turns it off.
-- **Read / Write recognised** — a read prompt is matched as `Read(path)` instead of `Bash`, file creation as `Write`; an `Edit` rule covers both edit and creation.
-
-**New in 0.9.1 (safety):**
-- **Only live prompts are answered** — prompt-like text that is not the last thing in a pane (a `cat` of a log, an old transcript) is left alone, and the pane is re-read right before keys are sent.
-- **`acceptRecommended` narrowed** — never applies to Yes/No permission prompts, and needs an explicit `(recommended)` / `(default)` label; set `acceptCaretDefault` to also accept the cursor-marked option (the old behaviour).
-
-**New in 0.9.0:**
-- **Interactive config panel (no pattern-writing)** — `prefix+e` opens a TUI that lists the prompts the watcher actually saw and turns any into an **always-allow / deny / ask** rule in a couple of keystrokes; you pick how broad (`Bash(git push *)` vs `Bash(git *)` vs `Bash`) from a generated menu. Plus a custom-rule builder, rule management, and toggles. No regex, no raw JSON.
-- **Default keybinds** (0.8.0) — setup binds `prefix+a` (toggle, current space) and `prefix+e` (open the panel); each skipped if the key's already bound.
-- **Per-space toggle** (0.7.0) — `prefix+a` pauses auto-accept for the **current space only**.
-- **Rules in `config.json`** — allow/deny/ask in Claude-Code syntax, plus opt-in `acceptRecommended`; the watcher **hot-reloads** edits (no restart).
-- **Multi-session watcher** (0.4.0) — one watcher covers every herdr session; Windows install-cleanup lock fixed (0.3.2).
+📜 **Full version history: [CHANGELOG.md](CHANGELOG.md)** — per-version notes live
+under [`changelog/`](changelog/) (one `vX.Y.Z.md` each).
 
 If you use **herdr 0.9+**, install straight from GitHub — no clone, no manual build:
 
