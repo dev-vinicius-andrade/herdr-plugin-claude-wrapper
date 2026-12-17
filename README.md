@@ -11,7 +11,6 @@ Auto-answer Claude Code permission prompts with **"allow once"** — so an agent
 outside the edit allowlist. Driven by config and seeded from your
 `~/.claude/settings.json`, so it still refuses what you already deny.
 
-🔗 **Live site:** [cm.site.andradev.io](https://cm.site.andradev.io/) ·
 🛟 **[Troubleshooting](plugins/herdr-allow-once/TROUBLESHOOTING.md)**
 
 Two ways to run it:
