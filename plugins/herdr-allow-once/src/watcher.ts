@@ -96,6 +96,7 @@ function main(): void {
     pid: process.pid,
     serverUp: false,
     answered: 0,
+    answeredBySpace: {},
     recent: [],
     sessions: [],
   };
@@ -116,9 +117,11 @@ function main(): void {
     for (const ws of workspaceIds) {
       if (!ws || seen.has(ws)) continue;
       seen.add(ws);
-      // Per-space badge: this workspace's own on/off state, not a global one.
-      const on = isSpaceEnabled(spaceKey(session, ws));
-      const value = on ? `● on${rt.answered ? ` ✓${rt.answered}` : ""}` : "○ off";
+      // Per-space badge: this workspace's own on/off state and its own count.
+      const sk = spaceKey(session, ws);
+      const on = isSpaceEnabled(sk);
+      const n = rt.answeredBySpace?.[sk] ?? 0;
+      const value = on ? `● on${n ? ` ✓${n}` : ""}` : "○ off";
       void api
         .workspaceReportMetadata(socket, ws, { [loaded.config.indicatorToken]: value }, POLL_MS * 5)
         .catch(() => {
@@ -301,6 +304,9 @@ function main(): void {
         ...(count > 1 ? { repeat: count } : {}),
       });
       rt.answered += 1;
+      const sk = spaceKey(session, workspaceId);
+      rt.answeredBySpace = rt.answeredBySpace ?? {};
+      rt.answeredBySpace[sk] = (rt.answeredBySpace[sk] ?? 0) + 1;
       record({ ts: new Date().toISOString(), pane: paneLabel, action: res.action, detail });
       writeRuntime(rt);
     } catch (e) {
