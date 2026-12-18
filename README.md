@@ -8,10 +8,6 @@ If you support my work and want to keep me motivated to continue developing usef
 
 # herdr
 
-Liked the project? **Support us** ☕
-
-<a href="https://buymeacoffee.com/andradev.io" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="48" width="200"></a>
-
 [![CI](https://github.com/dev-vinicius-andrade/herdr-plugin-claude-wrapper/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-vinicius-andrade/herdr-plugin-claude-wrapper/actions/workflows/ci.yml)
 
 Auto-answer Claude Code permission prompts with **"allow once"** — so an agent in
